@@ -129,6 +129,23 @@ Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
 return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
 `--quiet`.
 
+In addition to the task-level report, `scan` and `report` write one report per
+discovered host subset (each domain, subdomain or IP in the task's assets) into
+`<out base>.subsets/` next to the report (override with `--subsets-dir`; skipped
+when `--out -`). Each subset report has the same shape plus a `subset` object
+(`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
+findings/facts that reference it.
+
+A standalone image is provided by `Dockerfile.adw-cli` (built on the runtime
+image so all bundled recon tools are available):
+
+```bash
+docker build -f Dockerfile.adw-cli -t adw-cli:local .
+docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys adw-cli:local \
+  scan --target https://example.com --llm-provider openai-responses \
+  --llm-model gpt-6-sol --llm-api-key "$KEY" --out /app/data/report.json
+```
+
 Export an existing task at any time:
 
 ```bash

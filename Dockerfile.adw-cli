@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+#
+# Standalone adw-cli image: the assessment engine runs in-process with local
+# workers and an embedded PostgreSQL database, so the container needs no
+# external database or artex-runner. It is built on the published ARTEX runtime
+# image so every bundled recon tool (curl, nmap, nuclei, httpx, subfinder,
+# katana, ffuf, dalfox, sqlmap, bbot, python3, node, ...) is available to the
+# local workers.
+#
+#   docker build -f Dockerfile.adw-cli -t adw-cli:local .
+#   docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys adw-cli:local \
+#     scan --target https://example.com --llm-provider openai-responses \
+#     --llm-model gpt-6-luna --llm-api-key "$KEY"
+
+ARG ARTEX_IMAGE=ghcr.io/baarai/artex:0.7.1
+
+# ------------------------------------------------------------- Go binary ---
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG TARGETOS
+ARG TARGETARCH
+ARG ARTEX_VERSION=dev
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+    go build -trimpath -ldflags "-s -w -X main.version=${ARTEX_VERSION}" \
+    -o /out/adw-cli ./cmd/adw-cli
+
+# ---------------------------------------------------------------- runtime ---
+FROM ${ARTEX_IMAGE}
+ARG ARTEX_VERSION=dev
+LABEL org.opencontainers.image.title="adw-cli" \
+      org.opencontainers.image.version="${ARTEX_VERSION}"
+COPY --from=build /out/adw-cli /app/adw-cli
+RUN chmod 0755 /app/adw-cli
+WORKDIR /app
+ENTRYPOINT ["/app/adw-cli"]
+CMD ["help"]

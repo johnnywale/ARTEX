@@ -66,6 +66,9 @@ scan flags:
                         provider's usual OPENAI_API_KEY / ANTHROPIC_API_KEY)
   --out <path>          report output path; "-" writes to stdout (default adw-report.json)
   --format <json|md>    report format (default json)
+  --subsets-dir <dir>   directory for per-host/subdomain subset reports
+                        (default: <out base>.subsets next to the report; skipped
+                        when --out -)
   --auto-approve        accept approval requests automatically (default true)
   --seed-first-intent   start with one seed intent right away (default true)
   --coverage            enable the coverage feature (default true)
@@ -80,6 +83,9 @@ report flags:
   --task <id>           task id to export (required)
   --out <path>          output path; "-" writes to stdout (default adw-report.json)
   --format <json|md>    report format (default json)
+  --subsets-dir <dir>   directory for per-host/subdomain subset reports
+                        (default: <out base>.subsets next to the report; skipped
+                        when --out -)
 `
 
 // stringList is a repeatable string flag (--scope a --scope b).
@@ -224,6 +230,7 @@ type scanOptions struct {
 	llmAPIKey   string
 	out         string
 	format      string
+	subsetsDir  string
 	autoApprove bool
 	wait        bool
 	seedFirst   bool
@@ -257,6 +264,7 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.llmAPIKey, "llm-api-key", os.Getenv("ADW_LLM_API_KEY"), "optional LLM API key")
 	fs.StringVar(&opts.out, "out", defaultOut, "report output path, - for stdout")
 	fs.StringVar(&opts.format, "format", "json", "report format: json or md")
+	fs.StringVar(&opts.subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
 	fs.BoolVar(&opts.autoApprove, "auto-approve", true, "accept approval requests automatically")
 	fs.BoolVar(&opts.wait, "wait", true, "wait for the task to settle")
 	fs.BoolVar(&opts.seedFirst, "seed-first-intent", true, "start with one seed intent")
@@ -430,6 +438,10 @@ func runScan(args []string) int {
 	} else {
 		progress("report written to %s", outPath)
 	}
+	if err := writeSubsetReports(ctx, srv, taskID, opts.format, outPath, opts.subsetsDir, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": write subset reports failed:", err)
+		return 1
+	}
 	return 0
 }
 
@@ -512,13 +524,15 @@ func runReport(args []string) int {
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {}
 	var (
-		taskID string
-		out    string
-		format string
+		taskID     string
+		out        string
+		format     string
+		subsetsDir string
 	)
 	fs.StringVar(&taskID, "task", "", "task id to export (required)")
 	fs.StringVar(&out, "out", defaultOut, "output path, - for stdout")
 	fs.StringVar(&format, "format", "json", "report format: json or md")
+	fs.StringVar(&subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, scanUsage)
@@ -569,5 +583,72 @@ func runReport(args []string) int {
 	if out != "-" {
 		fmt.Fprintf(os.Stderr, cliName+": wrote %s\n", out)
 	}
+	progress := func(format string, a ...any) {
+		fmt.Fprintf(os.Stderr, cliName+": "+format+"\n", a...)
+	}
+	if err := writeSubsetReports(ctx, rt.srv, taskID, format, out, subsetsDir, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": write subset reports failed:", err)
+		return 1
+	}
 	return 0
+}
+
+// sanitizeSubsetName turns a host into a safe report filename component.
+func sanitizeSubsetName(host string) string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	var b strings.Builder
+	for _, r := range host {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	name := strings.Trim(b.String(), "._-")
+	if name == "" {
+		return "subset"
+	}
+	return name
+}
+
+// writeSubsetReports writes one report per discovered host subset (domain,
+// subdomain or IP). The default directory is <out base>.subsets next to the
+// main report; when the main report goes to stdout and no --subsets-dir was
+// given, subset files are skipped.
+func writeSubsetReports(ctx context.Context, srv *server.Server, taskID, format, outPath, subsetsDir string, progress func(string, ...any)) error {
+	dir := strings.TrimSpace(subsetsDir)
+	if dir == "" {
+		if outPath == "-" || outPath == "" {
+			return nil
+		}
+		base := strings.TrimSuffix(filepath.Base(outPath), filepath.Ext(outPath))
+		dir = filepath.Join(filepath.Dir(outPath), base+".subsets")
+	}
+	reports, err := srv.SubsetReports(ctx, taskID, format)
+	if err != nil {
+		return err
+	}
+	ext := ".json"
+	if !strings.EqualFold(format, "json") {
+		ext = ".md"
+	}
+	used := map[string]int{}
+	for _, r := range reports {
+		name := sanitizeSubsetName(r.Host)
+		used[name]++
+		if used[name] > 1 {
+			name = fmt.Sprintf("%s-%d", name, used[name])
+		}
+		if err := writeOutput(filepath.Join(dir, name+ext), r.Data); err != nil {
+			return err
+		}
+	}
+	if progress != nil {
+		if len(reports) == 0 {
+			progress("subsets: no host subsets discovered")
+		} else {
+			progress("subsets: wrote %d report(s) to %s", len(reports), dir)
+		}
+	}
+	return nil
 }

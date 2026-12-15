@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -293,4 +294,162 @@ func (s *Server) MarkdownReport(ctx context.Context, taskRef string) ([]byte, er
 		Quality: quality,
 	})
 	return []byte(md), nil
+}
+
+// NamedReport is one generated report document: the subset host it covers and
+// its rendered bytes (JSON or Markdown).
+type NamedReport struct {
+	Host string
+	Data []byte
+}
+
+// assetHost returns the host key an asset belongs to: its domain, else its IP,
+// else its root domain (lower-cased).
+func assetHost(a *db.Asset) string {
+	if a == nil {
+		return ""
+	}
+	h := strings.TrimSpace(a.Domain)
+	if h == "" {
+		h = strings.TrimSpace(a.IP)
+	}
+	if h == "" {
+		h = strings.TrimSpace(a.RootDomain)
+	}
+	return strings.ToLower(strings.TrimSuffix(h, "."))
+}
+
+// SubsetReports builds one report per discovered host subset (each domain,
+// subdomain or IP present in the task's assets). Assets are grouped by host;
+// findings are included when anchored to an asset in the group (or, when no
+// anchor is recorded, when the finding payload mentions the host); facts are
+// included when their payload mentions the host. format is "json" (default)
+// or "md". The returned slice is ordered by host.
+func (s *Server) SubsetReports(ctx context.Context, taskRef, format string) ([]NamedReport, error) {
+	t, findings, _, _, quality, err := s.reportData(taskRef)
+	if err != nil {
+		return nil, err
+	}
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	assets, err := s.m.Assets().QueryByTask(taskID, "", 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	facts, err := t.Store.ListAllByKind(db.KindFact, 1000)
+	if err != nil {
+		return nil, err
+	}
+
+	groups := map[string][]*db.Asset{}
+	for _, a := range assets {
+		h := assetHost(a)
+		if h == "" {
+			continue
+		}
+		groups[h] = append(groups[h], a)
+	}
+	hosts := make([]string, 0, len(groups))
+	for h := range groups {
+		hosts = append(hosts, h)
+	}
+	sort.Strings(hosts)
+
+	task := s.reportTask(t)
+	now := time.Now()
+	jsonFormat := format == "" || strings.EqualFold(format, "json")
+	out := make([]NamedReport, 0, len(hosts))
+	for _, host := range hosts {
+		sAssets := groups[host]
+		idSet := make(map[int64]bool, len(sAssets))
+		ids := make([]int64, 0, len(sAssets))
+		counts := map[string]int{}
+		for _, a := range sAssets {
+			idSet[a.ID] = true
+			ids = append(ids, a.ID)
+			counts[a.Type]++
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+
+		sFindings := make([]*db.Node, 0)
+		for _, n := range findings {
+			hit := false
+			for _, id := range quality[n.ID].AssetIDs {
+				if idSet[id] {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				hit = mentionsHost(string(n.Payload), host)
+			}
+			if hit {
+				sFindings = append(sFindings, n)
+			}
+		}
+		sFacts := make([]*db.Node, 0)
+		for _, n := range facts {
+			if mentionsHost(string(n.Payload), host) {
+				sFacts = append(sFacts, n)
+			}
+		}
+
+		if jsonFormat {
+			data, err := report.JSON(report.JSONInput{
+				Task:        task,
+				GeneratedAt: now,
+				AssetCounts: counts,
+				Assets:      sAssets,
+				Facts:       sFacts,
+				Findings:    sFindings,
+				Quality:     quality,
+				Subset:      &report.JSONSubset{Host: host, AssetIDs: ids, AssetCount: len(sAssets)},
+			})
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, NamedReport{Host: host, Data: data})
+			continue
+		}
+		md := report.Markdown(report.Input{
+			Title:       t.Description + " — " + host,
+			Goal:        t.Goal,
+			GeneratedAt: now,
+			AssetCounts: counts,
+			Findings:    sFindings,
+			Quality:     quality,
+		})
+		out = append(out, NamedReport{Host: host, Data: []byte(md)})
+	}
+	return out, nil
+}
+
+// mentionsHost reports whether text contains host as a standalone hostname or
+// IP token, so "demo.local" does not match "web.demo.local".
+func mentionsHost(text, host string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return false
+	}
+	lt := strings.ToLower(text)
+	if strings.Contains(host, ":") { // IPv6 literals are not split on ':'
+		return strings.Contains(lt, host)
+	}
+	isHostChar := func(c byte) bool {
+		return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_'
+	}
+	for i := 0; i < len(lt); {
+		if !isHostChar(lt[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(lt) && isHostChar(lt[j]) {
+			j++
+		}
+		if strings.Trim(lt[i:j], ".-") == host {
+			return true
+		}
+		i = j
+	}
+	return false
 }

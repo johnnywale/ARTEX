@@ -228,3 +228,19 @@ func TestPGMode(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeSubsetName(t *testing.T) {
+	cases := map[string]string{
+		"app.example.com": "app.example.com",
+		"127.0.0.1":       "127.0.0.1",
+		"::1":             "1",
+		"Web.Demo.Local":  "web.demo.local",
+		"":                "subset",
+		"a/b?c":           "a_b_c",
+	}
+	for in, want := range cases {
+		if got := sanitizeSubsetName(in); got != want {
+			t.Errorf("sanitizeSubsetName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

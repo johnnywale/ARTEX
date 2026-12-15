@@ -26,6 +26,17 @@ type JSONInput struct {
 	Coverage    *db.CoverageLedger
 	Quality     map[int64]db.FindingQuality
 	Outcome     *db.TaskOutcome
+	// Subset identifies the host/subdomain/asset subset this report covers.
+	// Nil for the task-level report.
+	Subset *JSONSubset
+}
+
+// JSONSubset identifies a per-host subset report: the host (domain, subdomain
+// or IP) and the asset rows grouped under it.
+type JSONSubset struct {
+	Host       string  `json:"host"`
+	AssetIDs   []int64 `json:"asset_ids"`
+	AssetCount int     `json:"asset_count"`
 }
 
 // JSONTask identifies the assessed task in the report.
@@ -94,6 +105,7 @@ type JSONReport struct {
 	Facts       []JSONFact         `json:"facts"`
 	Coverage    *db.CoverageLedger `json:"coverage,omitempty"`
 	Outcome     *db.TaskOutcome    `json:"outcome,omitempty"`
+	Subset      *JSONSubset        `json:"subset,omitempty"`
 }
 
 // JSON renders the machine-readable report. It applies the same triage rule as
@@ -199,6 +211,7 @@ func JSON(in JSONInput) ([]byte, error) {
 		Facts:    facts,
 		Coverage: in.Coverage,
 		Outcome:  in.Outcome,
+		Subset:   in.Subset,
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }

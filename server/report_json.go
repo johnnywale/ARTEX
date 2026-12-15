@@ -35,6 +35,21 @@ func (s *Server) buildReportJSON(ctx context.Context, t *Task, findings []*db.No
 			log.Printf("[report] task=%s outcome: %v", t.ID, err)
 		}
 	}
+	return report.JSON(report.JSONInput{
+		Task:        s.reportTask(t),
+		GeneratedAt: time.Now(),
+		AssetCounts: counts,
+		Assets:      assets,
+		Facts:       facts,
+		Findings:    findings,
+		Coverage:    ledger,
+		Quality:     quality,
+		Outcome:     outcome,
+	})
+}
+
+// reportTask builds the report task metadata for one task.
+func (s *Server) reportTask(t *Task) report.JSONTask {
 	task := report.JSONTask{
 		ID:          t.ID,
 		Name:        t.Name,
@@ -48,17 +63,7 @@ func (s *Server) buildReportJSON(ctx context.Context, t *Task, findings []*db.No
 	if t.CompletedAt > 0 {
 		task.CompletedAt = time.Unix(t.CompletedAt, 0).UTC().Format(time.RFC3339)
 	}
-	return report.JSON(report.JSONInput{
-		Task:        task,
-		GeneratedAt: time.Now(),
-		AssetCounts: counts,
-		Assets:      assets,
-		Facts:       facts,
-		Findings:    findings,
-		Coverage:    ledger,
-		Quality:     quality,
-		Outcome:     outcome,
-	})
+	return task
 }
 
 // writeReportJSON renders the machine-readable report for
