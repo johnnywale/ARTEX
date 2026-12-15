@@ -85,12 +85,17 @@ docker compose logs artex | grep "Setup token"
 
 ## CLI
 
-`adw-cli` is a standalone thin CLI client for a running server, so a scan can be driven
-and exported without the web UI. Build it with `go build -o adw-cli ./cmd/adw-cli`:
+`adw-cli` runs the assessment engine from the command line without starting the web
+application. It embeds the server runtime (stores, planner/worker engine, sandbox
+runner client) and calls the same server code directly, so it needs the server's
+runtime environment: PostgreSQL DSN, data/keys directories, sandbox runner and
+skills. Run it where the server process runs, for example inside the server
+container (`docker compose exec artex /app/adw-cli scan ...`).
+
+Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships it
+at `/app/adw-cli`):
 
 ```bash
-export ADW_PASSWORD='...'          # or pass --password / --token (or ADW_TOKEN)
-
 adw-cli scan \
   --target https://app.example.com/ \
   --llm-provider openai-responses \
@@ -98,26 +103,28 @@ adw-cli scan \
   --out report.json
 ```
 
-`scan` logs in, optionally selects the LLM provider/model, provisions the company scope
-derived from `--target` (the registrable domain, or an IP rule for an IP target; extra
-entries with `--scope`), creates the task with auto-approval enabled, waits for it to
-settle, and writes a JSON report. The task id is printed to stdout; progress goes to
-stderr.
+`scan` selects the LLM provider/model, provisions the company scope derived from
+`--target` (the registrable domain, or an IP rule for an IP target; extra entries
+with `--scope`), creates the task with auto-approval enabled, waits for it to
+settle, and writes a JSON report. The task id is printed to stdout; progress goes
+to stderr.
 
-`--llm-provider` and `--llm-model` set the server's active LLM profile before the task is
-created (also read from `ADW_LLM_PROVIDER` / `ADW_LLM_MODEL`). With only `--llm-model` the
-current provider and endpoint are kept; when the provider changes, pass `--llm-base-url`
-and `--llm-api-key` (or export `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`) as needed. Leaving
-both unset keeps the server's current LLM.
+`--llm-provider` and `--llm-model` set the server's active LLM profile before the
+task is created (also read from `ADW_LLM_PROVIDER` / `ADW_LLM_MODEL`). With only
+`--llm-model` the current provider and endpoint are kept; when the provider changes,
+pass `--llm-base-url` and `--llm-api-key` (or export `OPENAI_API_KEY` /
+`ANTHROPIC_API_KEY`) as needed. Leaving both unset keeps the current LLM.
 
-Auto-approval means `target_gate: false` and `turbo: true` on the task: per-host target
-approvals and classic intercept asks are accepted automatically. It does **not** widen the
-egress allowlist — the scope provisioned from `--target` is still enforced by the sandbox
-proxy. Use `--auto-approve=false` to keep the interactive gates.
+Auto-approval means `target_gate: false` and `turbo: true` on the task: per-host
+target approvals and classic intercept asks are accepted automatically. It does
+**not** widen the egress allowlist — the scope provisioned from `--target` is still
+enforced by the sandbox proxy. Use `--auto-approve=false` to keep the interactive
+gates.
 
-Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope` (repeatable),
-`--format json|md`, `--out -` (stdout), `--wait=false` (create and return the task id),
-`--task-timeout`, `--poll`, `--stall-after`, `--timeout`, `--quiet`.
+Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
+(repeatable), `--format json|md`, `--out -` (stdout), `--wait=false` (create and
+return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
+`--quiet`.
 
 Export an existing task at any time:
 
@@ -126,10 +133,10 @@ adw-cli report --task 4 --out report.json          # JSON
 adw-cli report --task 4 --format md --out report.md
 ```
 
-The JSON report is also available directly from the API as
+The JSON report is also available from a running web server as
 `GET /api/report?task=<id>&format=json` (schema `adw.report/v1`): task metadata,
-summary counts, confirmed findings with proof-strength fields, assets, facts, coverage
-ledger and the task outcome.
+summary counts, confirmed findings with proof-strength fields, assets, facts,
+coverage ledger and the task outcome.
 
 ---
 

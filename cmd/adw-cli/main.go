@@ -1,11 +1,13 @@
-// Command adw-cli is a thin command-line client for a running assessment
-// server: it drives a scan from the terminal and exports the report as JSON
-// (or Markdown) without opening the web UI.
+// Command adw-cli runs the assessment engine from the command line: it embeds
+// the server runtime (stores, planner/worker engine, sandbox runner client) and
+// runs a scan or exports a report without starting the web application.
 package main
 
 import (
 	"fmt"
 	"os"
+
+	"github.com/Autumn-27/artex/server"
 )
 
 // version is the build version, injected at release time via
@@ -20,10 +22,19 @@ Usage:
   adw-cli help
   adw-cli version
 
+adw-cli runs the assessment engine in-process (the server code, without the web
+application). It reads the same runtime environment as the server: PostgreSQL
+DSN, data/keys directories, sandbox runner and skills.
+
 Run "adw-cli scan --help" or "adw-cli report --help" for the flag list.
 `
 
 func main() {
+	// Started as the Bash shim or as an MCP drop command: drop the identity and
+	// exec the real program. It returns only for an ordinary start.
+	server.RunExecShimIfRequested(os.Args)
+	// Keep the secrets out of /proc/<pid>/environ before anything else starts.
+	server.SealProcessEnv()
 	os.Exit(run(os.Args[1:]))
 }
 
