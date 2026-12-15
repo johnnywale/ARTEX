@@ -23,26 +23,37 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// `artex scan` / `artex report`: a thin client over a running ARTEX server.
+// `adw-cli scan` / `adw-cli report`: a thin client over a running assessment
+// server.
 //
 // The server keeps every invariant (scope snapshot, egress allowlist, graph,
 // planner/worker loop). The CLI only automates the operator workflow around it:
-// log in, provision the company scope derived from --target, create the task
-// with auto-approval on, wait for it to settle, and write the JSON report.
+// log in, optionally select the LLM provider/model, provision the company scope
+// derived from --target, create the task with auto-approval on, wait for it to
+// settle, and write the JSON report.
 // ---------------------------------------------------------------------------
 
-const scanUsage = `Usage:
-  artex scan --target <url|host> [flags]
-  artex report --task <id> [flags]
+const (
+	cliName       = "adw-cli"
+	defaultOut    = "adw-report.json"
+	defaultServer = "http://127.0.0.1:8787"
+	// seededOperatorUser is the account a fresh server seeds. It is only a last
+	// resort when neither --username nor $ADW_USERNAME is provided.
+	seededOperatorUser = "ARTEX"
+)
 
-artex scan creates a task for the target, waits for the assessment to settle and
-writes a machine-readable report (default: artex-report.json).
+const scanUsage = `Usage:
+  adw-cli scan --target <url|host> [flags]
+  adw-cli report --task <id> [flags]
+
+adw-cli scan creates a task for the target, waits for the assessment to settle and
+writes a machine-readable report (default: adw-report.json).
 
 Common flags:
-  --server <url>        ARTEX server base URL (default $ARTEX_SERVER or http://127.0.0.1:8787)
-  --username <name>     login user name (default $ARTEX_USERNAME or ARTEX)
-  --password <pw>       login password (default $ARTEX_PASSWORD)
-  --token <jwt>         reuse a session token instead of logging in (default $ARTEX_TOKEN)
+  --server <url>        server base URL (default $ADW_SERVER or http://127.0.0.1:8787)
+  --username <name>     login user name (default $ADW_USERNAME, or the server's seeded account)
+  --password <pw>       login password (default $ADW_PASSWORD)
+  --token <jwt>         reuse a session token instead of logging in (default $ADW_TOKEN)
 
 scan flags:
   --target <url|host>   target to assess (required; scheme optional)
@@ -51,7 +62,15 @@ scan flags:
   --name <text>         task name (default: the target host)
   --company <name>      company that owns the scope (default: the registrable domain)
   --scope <value>       extra scope entry, repeatable (domain, IP or CIDR)
-  --out <path>          report output path; "-" writes to stdout (default artex-report.json)
+  --llm-provider <p>    LLM provider/format for this scan: anthropic | openai |
+                        openai-responses | ollama | bedrock-gateway
+                        (default $ADW_LLM_PROVIDER; omitted = keep the server's)
+  --llm-model <id>      LLM model id for this scan (default $ADW_LLM_MODEL;
+                        omitted = keep the server's model for the same provider)
+  --llm-base-url <url>  optional LLM endpoint override (default $ADW_LLM_BASE_URL)
+  --llm-api-key <key>   optional LLM API key (default $ADW_LLM_API_KEY, then the
+                        provider's usual OPENAI_API_KEY / ANTHROPIC_API_KEY)
+  --out <path>          report output path; "-" writes to stdout (default adw-report.json)
   --format <json|md>    report format (default json)
   --auto-approve        accept approval requests automatically (default true)
   --seed-first-intent   start with one seed intent right away (default true)
@@ -65,7 +84,7 @@ scan flags:
 
 report flags:
   --task <id>           task id to export (required)
-  --out <path>          output path; "-" writes to stdout (default artex-report.json)
+  --out <path>          output path; "-" writes to stdout (default adw-report.json)
   --format <json|md>    report format (default json)
 `
 
@@ -226,7 +245,7 @@ func ensureCompany(c *apiClient, name string, scope []map[string]string) (int64,
 			if len(scope) > 0 {
 				body := map[string]any{
 					"scope":  scope,
-					"reason": "artex scan auto-provisioned scope",
+					"reason": "adw-cli scan auto-provisioned scope",
 				}
 				if err := c.do("POST", "/api/companies/"+strconv.FormatInt(co.ID, 10)+"/scope", body, nil); err != nil {
 					return 0, fmt.Errorf("add scope to company %d: %w", co.ID, err)
@@ -264,6 +283,83 @@ func isTerminalTaskStatus(s string) bool {
 	return s == "done" || s == "failed" || s == "timeout"
 }
 
+type llmStatus struct {
+	Configured bool   `json:"configured"`
+	Provider   string `json:"provider"`
+	Model      string `json:"model"`
+	BaseURL    string `json:"base_url"`
+	KeySet     bool   `json:"key_set"`
+}
+
+// providerAPIKeyFromEnv returns the conventional API key environment variable
+// for the provider when the CLI's own environment carries one.
+func providerAPIKeyFromEnv(provider string) string {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "anthropic":
+		return strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY"))
+	case "openai", "openai-responses":
+		return strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+	default:
+		return ""
+	}
+}
+
+// configureLLM applies --llm-provider / --llm-model (plus the optional endpoint
+// and key) on the server before a task is created. The server persists them as
+// its active default LLM profile, which tasks without their own profile use.
+// With none of the flags set the server's current LLM is left untouched.
+func configureLLM(c *apiClient, opts scanOptions, progress func(string, ...any)) error {
+	provider := strings.TrimSpace(opts.llmProvider)
+	model := strings.TrimSpace(opts.llmModel)
+	baseURL := strings.TrimSpace(opts.llmBaseURL)
+	apiKey := strings.TrimSpace(opts.llmAPIKey)
+	if provider == "" && model == "" && baseURL == "" && apiKey == "" {
+		return nil
+	}
+	var cur llmStatus
+	if err := c.do("GET", "/api/llm", nil, &cur); err != nil {
+		return fmt.Errorf("read current LLM settings: %w", err)
+	}
+	if provider == "" {
+		if !cur.Configured || cur.Provider == "" {
+			return errors.New("--llm-provider is required: the server has no LLM configured yet")
+		}
+		provider = cur.Provider
+	}
+	sameProvider := strings.EqualFold(provider, cur.Provider)
+	if model == "" && sameProvider {
+		model = cur.Model
+	}
+	if baseURL == "" && sameProvider {
+		baseURL = cur.BaseURL
+	}
+	if apiKey == "" {
+		apiKey = providerAPIKeyFromEnv(provider)
+	}
+	if cur.Configured && sameProvider && model == cur.Model && baseURL == cur.BaseURL && apiKey == "" {
+		progress("llm unchanged: %s / %s", cur.Provider, cur.Model)
+		return nil
+	}
+	body := map[string]any{
+		"provider": provider,
+		"model":    model,
+		"base_url": baseURL,
+		"api_key":  apiKey,
+	}
+	var out llmStatus
+	if err := c.do("POST", "/api/llm", body, &out); err != nil {
+		if strings.Contains(err.Error(), "api_key required") {
+			return fmt.Errorf("%w (pass --llm-api-key or export the provider's API key)", err)
+		}
+		return err
+	}
+	if !out.Configured {
+		return errors.New("server accepted the LLM settings but reports no active provider")
+	}
+	progress("llm configured: %s / %s", out.Provider, out.Model)
+	return nil
+}
+
 type scanOptions struct {
 	target      string
 	goal        string
@@ -275,6 +371,10 @@ type scanOptions struct {
 	username    string
 	password    string
 	token       string
+	llmProvider string
+	llmModel    string
+	llmBaseURL  string
+	llmAPIKey   string
 	out         string
 	format      string
 	autoApprove bool
@@ -304,11 +404,15 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.name, "name", "", "task name")
 	fs.StringVar(&opts.company, "company", "", "company that owns the scope")
 	fs.Var(&opts.scopes, "scope", "extra scope entry (domain, IP or CIDR); repeatable")
-	fs.StringVar(&opts.server, "server", envOr("ARTEX_SERVER", "http://127.0.0.1:8787"), "ARTEX server base URL")
-	fs.StringVar(&opts.username, "username", envOr("ARTEX_USERNAME", "ARTEX"), "login user name")
-	fs.StringVar(&opts.password, "password", os.Getenv("ARTEX_PASSWORD"), "login password")
-	fs.StringVar(&opts.token, "token", os.Getenv("ARTEX_TOKEN"), "session token")
-	fs.StringVar(&opts.out, "out", "artex-report.json", "report output path, - for stdout")
+	fs.StringVar(&opts.server, "server", envOr("ADW_SERVER", defaultServer), "server base URL")
+	fs.StringVar(&opts.username, "username", envOr("ADW_USERNAME", seededOperatorUser), "login user name")
+	fs.StringVar(&opts.password, "password", os.Getenv("ADW_PASSWORD"), "login password")
+	fs.StringVar(&opts.token, "token", os.Getenv("ADW_TOKEN"), "session token")
+	fs.StringVar(&opts.llmProvider, "llm-provider", os.Getenv("ADW_LLM_PROVIDER"), "LLM provider/format for this scan")
+	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
+	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
+	fs.StringVar(&opts.llmAPIKey, "llm-api-key", os.Getenv("ADW_LLM_API_KEY"), "optional LLM API key")
+	fs.StringVar(&opts.out, "out", defaultOut, "report output path, - for stdout")
 	fs.StringVar(&opts.format, "format", "json", "report format: json or md")
 	fs.BoolVar(&opts.autoApprove, "auto-approve", true, "accept approval requests automatically")
 	fs.BoolVar(&opts.wait, "wait", true, "wait for the task to settle")
@@ -329,7 +433,7 @@ func runScan(args []string) int {
 
 	ti, err := parseTarget(opts.target)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "artex scan:", err)
+		fmt.Fprintln(os.Stderr, cliName+":", err)
 		return 2
 	}
 	if opts.goal == "" {
@@ -351,19 +455,24 @@ func runScan(args []string) int {
 	client := newAPIClient(opts.server, opts.token)
 	if client.token == "" {
 		if opts.password == "" {
-			fmt.Fprintln(os.Stderr, "artex scan: no credentials: pass --password, set ARTEX_PASSWORD, or pass --token / ARTEX_TOKEN")
+			fmt.Fprintln(os.Stderr, "adw-cli: no credentials: pass --password, set ADW_PASSWORD, or pass --token / ADW_TOKEN")
 			return 2
 		}
 		if err := client.login(opts.username, opts.password); err != nil {
-			fmt.Fprintln(os.Stderr, "artex scan: login failed:", err)
+			fmt.Fprintln(os.Stderr, "adw-cli: login failed:", err)
 			return 1
 		}
 	}
 
 	progress := func(format string, a ...any) {
 		if !opts.quiet {
-			fmt.Fprintf(os.Stderr, "artex scan: "+format+"\n", a...)
+			fmt.Fprintf(os.Stderr, cliName+": "+format+"\n", a...)
 		}
+	}
+
+	if err := configureLLM(client, opts, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": configure LLM failed:", err)
+		return 1
 	}
 
 	// Scope: the target-derived entry plus any explicit --scope values.
@@ -378,7 +487,7 @@ func runScan(args []string) int {
 
 	companyID, err := ensureCompany(client, opts.company, scope)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "artex scan: company/scope setup failed:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli: company/scope setup failed:", err)
 		return 1
 	}
 	progress("company %q (id %d) scope ready", opts.company, companyID)
@@ -399,11 +508,11 @@ func runScan(args []string) int {
 		Status string `json:"status"`
 	}
 	if err := client.do("POST", "/api/tasks", body, &created); err != nil {
-		fmt.Fprintln(os.Stderr, "artex scan: create task failed:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli: create task failed:", err)
 		return 1
 	}
 	if created.ID == "" {
-		fmt.Fprintln(os.Stderr, "artex scan: create task returned no id")
+		fmt.Fprintln(os.Stderr, "adw-cli: create task returned no id")
 		return 1
 	}
 	progress("created task %s (auto-approve=%v)", created.ID, opts.autoApprove)
@@ -423,7 +532,7 @@ func runScan(args []string) int {
 
 	status, reason, waitErr := waitForTask(ctx, client, created.ID, opts, progress)
 	if waitErr != nil && !errors.Is(waitErr, context.Canceled) {
-		fmt.Fprintln(os.Stderr, "artex scan: wait failed:", waitErr)
+		fmt.Fprintln(os.Stderr, "adw-cli: wait failed:", waitErr)
 		return 1
 	}
 	if reason != "" {
@@ -435,11 +544,11 @@ func runScan(args []string) int {
 	outPath := opts.out
 	data, _, err := fetchReport(client, created.ID, opts.format)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "artex scan: fetch report failed:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli: fetch report failed:", err)
 		return 1
 	}
 	if err := writeOutput(outPath, data); err != nil {
-		fmt.Fprintln(os.Stderr, "artex scan: write report failed:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli: write report failed:", err)
 		return 1
 	}
 	if strings.EqualFold(opts.format, "json") {
@@ -562,12 +671,12 @@ func runReport(args []string) int {
 		token    string
 	)
 	fs.StringVar(&taskID, "task", "", "task id to export (required)")
-	fs.StringVar(&out, "out", "artex-report.json", "output path, - for stdout")
+	fs.StringVar(&out, "out", defaultOut, "output path, - for stdout")
 	fs.StringVar(&format, "format", "json", "report format: json or md")
-	fs.StringVar(&server, "server", envOr("ARTEX_SERVER", "http://127.0.0.1:8787"), "ARTEX server base URL")
-	fs.StringVar(&username, "username", envOr("ARTEX_USERNAME", "ARTEX"), "login user name")
-	fs.StringVar(&password, "password", os.Getenv("ARTEX_PASSWORD"), "login password")
-	fs.StringVar(&token, "token", os.Getenv("ARTEX_TOKEN"), "session token")
+	fs.StringVar(&server, "server", envOr("ADW_SERVER", defaultServer), "server base URL")
+	fs.StringVar(&username, "username", envOr("ADW_USERNAME", seededOperatorUser), "login user name")
+	fs.StringVar(&password, "password", os.Getenv("ADW_PASSWORD"), "login password")
+	fs.StringVar(&token, "token", os.Getenv("ADW_TOKEN"), "session token")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, scanUsage)
@@ -576,31 +685,31 @@ func runReport(args []string) int {
 		return 2
 	}
 	if strings.TrimSpace(taskID) == "" {
-		fmt.Fprintln(os.Stderr, "artex report: --task is required")
+		fmt.Fprintln(os.Stderr, "adw-cli: --task is required")
 		return 2
 	}
 	client := newAPIClient(server, token)
 	if client.token == "" {
 		if password == "" {
-			fmt.Fprintln(os.Stderr, "artex report: no credentials: pass --password, set ARTEX_PASSWORD, or pass --token / ARTEX_TOKEN")
+			fmt.Fprintln(os.Stderr, "adw-cli: no credentials: pass --password, set ADW_PASSWORD, or pass --token / ADW_TOKEN")
 			return 2
 		}
 		if err := client.login(username, password); err != nil {
-			fmt.Fprintln(os.Stderr, "artex report: login failed:", err)
+			fmt.Fprintln(os.Stderr, "adw-cli: login failed:", err)
 			return 1
 		}
 	}
 	data, _, err := fetchReport(client, taskID, format)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "artex report:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli:", err)
 		return 1
 	}
 	if err := writeOutput(out, data); err != nil {
-		fmt.Fprintln(os.Stderr, "artex report: write output failed:", err)
+		fmt.Fprintln(os.Stderr, "adw-cli: write output failed:", err)
 		return 1
 	}
 	if out != "-" {
-		fmt.Fprintf(os.Stderr, "artex report: wrote %s\n", out)
+		fmt.Fprintf(os.Stderr, cliName+": wrote %s\n", out)
 	}
 	return 0
 }

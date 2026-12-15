@@ -68,7 +68,7 @@ func (s *Server) writeReportJSON(w http.ResponseWriter, r *http.Request, t *Task
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", `inline; filename="artex-report-`+t.ID+`.json"`)
+	w.Header().Set("Content-Disposition", `inline; filename="adw-report-`+t.ID+`.json"`)
 	w.WriteHeader(200)
 	_, _ = w.Write(data)
 }

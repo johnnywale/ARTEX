@@ -11,7 +11,7 @@ import (
 
 // JSONSchema is the versioned identifier of the machine-readable report shape.
 // Consumers can key on it to detect future breaking changes.
-const JSONSchema = "artex.report/v1"
+const JSONSchema = "adw.report/v1"
 
 // JSONInput bundles everything the JSON report renders. It is the superset of
 // Input: the same findings/quality/coverage data plus the graph the Markdown
@@ -83,7 +83,7 @@ type JSONFact struct {
 	Payload    json.RawMessage `json:"payload,omitempty"`
 }
 
-// JSONReport is the top-level document written by `artex scan`.
+// JSONReport is the top-level document written by `adw-cli scan`.
 type JSONReport struct {
 	Schema      string             `json:"schema"`
 	GeneratedAt string             `json:"generated_at"`
