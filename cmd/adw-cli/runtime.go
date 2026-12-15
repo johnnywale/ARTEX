@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
@@ -100,31 +99,15 @@ func startRuntime(ctx context.Context) (*runtimeHandle, error) {
 		return nil, errors.New("open stores: " + err.Error())
 	}
 
-	sandboxCfg, err := sandbox.PanelConfigFromEnv()
-	if err != nil {
-		mgr.Close()
-		return nil, errors.New("invalid sandbox configuration: " + err.Error())
-	}
-	var sandboxClient server.SandboxClient
-	if sandboxCfg.Mode == sandbox.ModeRequired {
-		sandboxClient = sandbox.NewClient(sandboxCfg.RunnerURL, sandboxCfg.RunnerToken)
-		hctx, hcancel := context.WithTimeout(ctx, 5*time.Second)
-		h, herr := sandboxClient.Health(hctx)
-		hcancel()
-		if herr != nil || !h.OK || !h.Docker {
-			slog.Warn("[sandbox] ARTEX_SANDBOX=required: runner is currently unavailable; tasks will be refused until artex-runner is healthy", "runner_url", sandboxCfg.RunnerURL, "err", herr)
-		} else {
-			slog.Info("[sandbox] ARTEX_SANDBOX=required: connected to artex-runner", "runner_url", sandboxCfg.RunnerURL, "workers", h.Workers, "version", h.Version)
-		}
-	} else {
-		server.LogSandboxOffBanner()
-	}
-
+	// Workers always run locally in this process (sandbox off): agent commands
+	// execute directly on this host as the executor identity, without artex-runner
+	// or per-task worker containers. PostgreSQL remains the shared store.
+	slog.Info("[sandbox] local workers: commands run in-process as the executor identity (no artex-runner, no worker containers)")
 	srv := server.New(ctx, mgr, skillDir, dataDir, keyDir,
 		server.WithSecretScrub(),
 		server.WithExecPrivilege(priv),
 		server.WithIsolationStatus(isolation),
-		server.WithSandbox(sandboxClient, sandboxCfg.Mode),
+		server.WithSandbox(nil, sandbox.ModeOff),
 		server.WithHeadless(),
 	)
 	return &runtimeHandle{srv: srv, mgr: mgr}, nil

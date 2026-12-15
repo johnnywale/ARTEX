@@ -23,8 +23,9 @@ Usage:
   adw-cli version
 
 adw-cli runs the assessment engine in-process (the server code, without the web
-application). It reads the same runtime environment as the server: PostgreSQL
-DSN, data/keys directories, sandbox runner and skills.
+application). Workers run locally in this process; PostgreSQL stays the shared
+store. It reads the server runtime environment: PostgreSQL DSN, data/keys
+directories and skills.
 
 Run "adw-cli scan --help" or "adw-cli report --help" for the flag list.
 `

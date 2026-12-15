@@ -41,9 +41,9 @@ const scanUsage = `Usage:
   adw-cli report --task <id> [flags]
 
 adw-cli runs the assessment engine in-process: the same server code, without
-starting the web application. It reads the server runtime environment
-(PostgreSQL DSN, data/keys directories, sandbox runner, skills), so run it where
-the server process runs (for example inside the server container).
+starting the web application. Workers run locally in this process (no
+artex-runner / worker containers); PostgreSQL stays the shared store. It reads
+the server runtime environment (PostgreSQL DSN, data/keys directories, skills).
 
 adw-cli scan creates a task for the target, waits for the assessment to settle and
 writes a machine-readable report (default: adw-report.json).
