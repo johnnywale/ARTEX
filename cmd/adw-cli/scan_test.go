@@ -244,3 +244,19 @@ func TestSanitizeSubsetName(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCredentials(t *testing.T) {
+	creds, err := parseCredentials([]string{"web.demo.local:alice:S3cret!Pass23:primary test account", "example.com:bob:pw"})
+	if err != nil {
+		t.Fatalf("parseCredentials: %v", err)
+	}
+	if len(creds) != 2 || creds[0].Domain != "web.demo.local" || creds[0].Username != "alice" || creds[0].Password != "S3cret!Pass23" || creds[0].Note != "primary test account" {
+		t.Fatalf("creds[0] = %+v", creds[0])
+	}
+	if creds[1].Password != "pw" || creds[1].Note != "" {
+		t.Fatalf("creds[1] = %+v", creds[1])
+	}
+	if _, err := parseCredentials([]string{"missing-password"}); err == nil {
+		t.Fatal("parseCredentials accepted an invalid spec")
+	}
+}

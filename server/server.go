@@ -384,9 +384,6 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if s.scrubSecrets {
 		ScrubSecretEnv()
 	}
-	// Fill the tool cache for any enabled MCP that has none yet (notably the
-	// seeded browser MCP on first run). Async so it never blocks startup.
-	go s.discoverEmptyMCPsOnStartup()
 	m.SetTerminalHook(s.releaseFinishedTaskSandbox)
 	if s.headless {
 		// CLI runtime: load persisted tasks read-only (so reports can be
@@ -395,6 +392,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.wireInterceptReviewer()
 		return s
 	}
+	// Fill the tool cache for any enabled MCP that has none yet (notably the
+	// seeded browser MCP on first run). Async so it never blocks startup.
+	go s.discoverEmptyMCPsOnStartup()
 	s.restoreTaskRuntimes()
 	s.startStaleSandboxReap()
 	go s.reconcileConcurrency()

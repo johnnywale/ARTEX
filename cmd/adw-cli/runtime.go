@@ -113,6 +113,11 @@ func startRuntime(ctx context.Context) (*runtimeHandle, error) {
 		server.WithSandbox(nil, sandbox.ModeOff),
 		server.WithHeadless(),
 	)
+	// Make the browser MCP available to workers (login flows, JS-rendered
+	// pages). Best effort: without Playwright the CLI falls back to its tools.
+	if err := srv.EnableBrowserMCP(ctx); err != nil {
+		slog.Warn("[mcp] browser MCP unavailable; agents can still use the playwright CLI", "err", err)
+	}
 	return &runtimeHandle{srv: srv, mgr: mgr}, nil
 }
 

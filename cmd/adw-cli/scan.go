@@ -56,6 +56,9 @@ scan flags:
   --name <text>         task name (default: the target host)
   --company <name>      company that owns the scope (default: the registrable domain)
   --scope <value>       extra scope entry, repeatable (domain, IP or CIDR)
+  --credential <spec>   test account for authenticated testing, repeatable:
+                        domain:username:password[:note] (surfaced to workers
+                        as a task credential)
   --llm-provider <p>    LLM provider/format: anthropic | openai | openai-responses |
                         ollama | bedrock-gateway
                         (default $ADW_LLM_PROVIDER; omitted = keep the active LLM)
@@ -224,6 +227,7 @@ type scanOptions struct {
 	name        string
 	company     string
 	scopes      stringList
+	credentials stringList
 	llmProvider string
 	llmModel    string
 	llmBaseURL  string
@@ -258,6 +262,7 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.name, "name", "", "task name")
 	fs.StringVar(&opts.company, "company", "", "company that owns the scope")
 	fs.Var(&opts.scopes, "scope", "extra scope entry (domain, IP or CIDR); repeatable")
+	fs.Var(&opts.credentials, "credential", "test account domain:username:password[:note]; repeatable")
 	fs.StringVar(&opts.llmProvider, "llm-provider", os.Getenv("ADW_LLM_PROVIDER"), "LLM provider/format for this scan")
 	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
 	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
@@ -361,6 +366,11 @@ func runScan(args []string) int {
 	}
 	progress("company %q (id %d) scope ready", opts.company, companyID)
 
+	creds, err := parseCredentials(opts.credentials)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, cliName+":", err)
+		return 2
+	}
 	taskID, err := srv.CreateScanTask(ctx, server.ScanTaskRequest{
 		Name:            opts.name,
 		Description:     opts.description,
@@ -370,6 +380,7 @@ func runScan(args []string) int {
 		AutoApprove:     opts.autoApprove,
 		SeedFirstIntent: opts.seedFirst,
 		CoverageEnabled: opts.coverage,
+		Credentials:     creds,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, cliName+": create task failed:", err)
@@ -443,6 +454,27 @@ func runScan(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// parseCredentials parses repeatable --credential domain:username:password[:note].
+func parseCredentials(specs []string) ([]server.ScanCredential, error) {
+	out := make([]server.ScanCredential, 0, len(specs))
+	for _, raw := range specs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		parts := strings.SplitN(raw, ":", 4)
+		if len(parts) < 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+			return nil, fmt.Errorf("invalid --credential %q: want domain:username:password[:note]", raw)
+		}
+		c := server.ScanCredential{Domain: strings.TrimSpace(parts[0]), Username: strings.TrimSpace(parts[1]), Password: parts[2]}
+		if len(parts) == 4 {
+			c.Note = strings.TrimSpace(parts[3])
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 func waitForTask(ctx context.Context, fetch func(context.Context) (server.ScanTaskView, error), opts scanOptions, progress func(string, ...any)) (string, string, error) {

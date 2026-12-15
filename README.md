@@ -132,8 +132,10 @@ enforced by the sandbox proxy. Use `--auto-approve=false` to keep the interactiv
 gates.
 
 Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
-(repeatable), `--format json|md`, `--out -` (stdout), `--wait=false` (create and
-return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
+(repeatable), `--credential domain:username:password[:note]` (repeatable test
+accounts, surfaced to workers as task credentials for authenticated/browser
+login testing), `--format json|md`, `--out -` (stdout), `--wait=false` (create
+and return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
 `--quiet`.
 
 In addition to the task-level report, `scan` and `report` write one report per
@@ -143,13 +145,16 @@ when `--out -`). Each subset report has the same shape plus a `subset` object
 (`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
 findings/facts that reference it.
 
-A standalone image is provided by `Dockerfile.adw-cli` (~3.7 GB, built on
+A standalone image is provided by `Dockerfile.adw-cli` (~4.0 GB, built on
 `python:3.12-slim-bookworm`; it carries the CLI, local workers, embedded
 PostgreSQL support, skills, wordlists and the recon toolbox — curl, wget, nmap,
 nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq, git,
 dig, nc, ping, openssl, python3 with common libraries — plus the browser stack
-(Node, Playwright MCP/CLI, one Chromium + headless shell) and bbot with its
-Ansible collection/dependency cache pre-seeded for the executor. It has no web
+(Node, Playwright MCP/CLI, Python playwright, one Chromium + headless shell) and
+bbot with its Ansible collection/dependency cache pre-seeded for the executor.
+Headless runs enable and bind the browser MCP (`playwright-mcp`) to the task
+agents automatically, so agents can drive a real browser for JS-rendered/login
+flows. It has no web
 UI and omits hydra/john/hashcat, impacket/scapy, etc.; build the main
 `Dockerfile` and run `/app/adw-cli` from that image for those):
 

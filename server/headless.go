@@ -154,6 +154,17 @@ type ScanTaskRequest struct {
 	CoverageEnabled bool
 	LLMProfileID    *int64
 	LLMProfileIDs   []int64
+	Credentials     []ScanCredential
+}
+
+// ScanCredential is a test account declared for the task (the same shape the
+// POST /api/tasks credentials field accepts). The worker sees it as a task
+// credential for authenticated testing.
+type ScanCredential struct {
+	Domain   string
+	Username string
+	Password string
+	Note     string
 }
 
 // CreateScanTask creates a task and starts its engine loop, mirroring the
@@ -198,6 +209,17 @@ func (s *Server) CreateScanTask(ctx context.Context, req ScanTaskRequest) (strin
 		return "", err
 	}
 	log.Printf("[task] created task #%s description=%q goal=%q", t.ID, req.Description, req.Goal)
+	if len(req.Credentials) > 0 {
+		taskNum, _ := strconv.ParseInt(t.ID, 10, 64)
+		for _, c := range req.Credentials {
+			if _, err := s.m.PG().UpsertTaskCredential(taskNum, db.TaskCredentialInput{
+				Domain: c.Domain, Username: c.Username, Password: c.Password,
+				Source: "user", Note: c.Note,
+			}); err != nil {
+				return t.ID, fmt.Errorf("invalid credential for %s: %w", c.Domain, err)
+			}
+		}
+	}
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent)
 	return t.ID, nil
 }
@@ -452,4 +474,46 @@ func mentionsHost(text, host string) bool {
 		i = j
 	}
 	return false
+}
+
+// EnableBrowserMCP enables the seeded browser MCP server (playwright-mcp) for
+// headless scans and discovers its tools synchronously when the cache is empty,
+// so agents can drive a real browser (login flows, JS-rendered pages) during a
+// scan. A missing browser row is not an error.
+func (s *Server) EnableBrowserMCP(ctx context.Context) error {
+	if s.m == nil || s.m.pg == nil {
+		return errors.New("database unavailable")
+	}
+	servers, err := s.m.pg.ListMCP()
+	if err != nil {
+		return err
+	}
+	for _, m := range servers {
+		if m.Name != "browser" {
+			continue
+		}
+		if !m.Enabled {
+			m.Enabled = true
+			if _, err := s.m.pg.SaveMCP(m); err != nil {
+				return err
+			}
+		}
+		// Make the browser MCP visible to the task agents (the UI equivalent of
+		// binding the MCP server to each agent) so their tools include browser_*.
+		for _, key := range []string{"worker", "planner", "mainagent", "goals"} {
+			if a, err := s.m.pg.GetAgentByKey(key); err == nil && a != nil {
+				_ = s.m.pg.ToggleVisibility(a.ID, "mcp", m.ID, true)
+			}
+		}
+		if len(m.Tools) == 0 {
+			dctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+			err := s.discoverAndCacheMCP(dctx, m)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("discover browser MCP tools: %w", err)
+			}
+		}
+		return nil
+	}
+	return nil
 }
