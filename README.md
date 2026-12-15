@@ -99,6 +99,8 @@ Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships 
 at `/app/adw-cli`):
 
 ```bash
+export ADW_LLM_API_KEY='sk-...'      # or --llm-api-key, or OPENAI_API_KEY / ANTHROPIC_API_KEY
+
 adw-cli scan \
   --target https://app.example.com/ \
   --llm-provider openai-responses \
@@ -113,10 +115,15 @@ settle, and writes a JSON report. The task id is printed to stdout; progress goe
 to stderr.
 
 `--llm-provider` and `--llm-model` set the server's active LLM profile before the
-task is created (also read from `ADW_LLM_PROVIDER` / `ADW_LLM_MODEL`). With only
-`--llm-model` the current provider and endpoint are kept; when the provider changes,
-pass `--llm-base-url` and `--llm-api-key` (or export `OPENAI_API_KEY` /
-`ANTHROPIC_API_KEY`) as needed. Leaving both unset keeps the current LLM.
+task is created (also read from `ADW_LLM_PROVIDER` / `ADW_LLM_MODEL`). The API key
+comes from `--llm-api-key`, then `ADW_LLM_API_KEY`, then the provider's usual
+`OPENAI_API_KEY` (openai / openai-responses) or `ANTHROPIC_API_KEY` (anthropic);
+an `ollama` profile needs no key. With only `--llm-model` the current provider,
+endpoint and stored key are kept; when the provider changes, pass `--llm-base-url`
+and a key as needed. Leaving the flags unset keeps the current LLM. The key is
+stored encrypted in the database (including the embedded one), so later runs on
+the same provider/model need not repeat it; prefer the environment variable over
+`--llm-api-key` to keep the key out of the process list.
 
 Auto-approval means `target_gate: false` and `turbo: true` on the task: per-host
 target approvals and classic intercept asks are accepted automatically. It does
