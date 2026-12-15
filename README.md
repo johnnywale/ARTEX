@@ -83,6 +83,47 @@ docker compose logs artex | grep "Setup token"
 
 ---
 
+## CLI
+
+The `artex` binary also ships a thin CLI client for a running server, so a scan can be
+driven and exported without the web UI:
+
+```bash
+export ARTEX_PASSWORD='...'          # or pass --password / --token (or ARTEX_TOKEN)
+
+artex scan \
+  --target https://app.example.com/ \
+  --out report.json
+```
+
+`scan` logs in, provisions the company scope derived from `--target` (the registrable
+domain, or an IP rule for an IP target; extra entries with `--scope`), creates the task
+with auto-approval enabled, waits for it to settle, and writes a JSON report. The task id
+is printed to stdout; progress goes to stderr.
+
+Auto-approval means `target_gate: false` and `turbo: true` on the task: per-host target
+approvals and classic intercept asks are accepted automatically. It does **not** widen the
+egress allowlist — the scope provisioned from `--target` is still enforced by the sandbox
+proxy. Use `--auto-approve=false` to keep the interactive gates.
+
+Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope` (repeatable),
+`--format json|md`, `--out -` (stdout), `--wait=false` (create and return the task id),
+`--task-timeout`, `--poll`, `--stall-after`, `--timeout`, `--quiet`.
+
+Export an existing task at any time:
+
+```bash
+artex report --task 4 --out report.json          # JSON
+artex report --task 4 --format md --out report.md
+```
+
+The JSON report is also available directly from the API as
+`GET /api/report?task=<id>&format=json` (schema `artex.report/v1`): task metadata,
+summary counts, confirmed findings with proof-strength fields, assets, facts, coverage
+ledger and the task outcome.
+
+---
+
 ## Multi-provider workers
 
 In **System → LLM**, configure the profiles you want to use. In **System → Settings**,

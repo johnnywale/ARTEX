@@ -5259,6 +5259,10 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.EqualFold(r.URL.Query().Get("format"), "json") {
+		s.writeReportJSON(w, r, t, findings, counts, ledger, quality)
+		return
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
