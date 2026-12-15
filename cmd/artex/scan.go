@@ -523,7 +523,16 @@ func fetchReport(c *apiClient, taskID, format string) ([]byte, string, error) {
 	if strings.EqualFold(format, "json") {
 		q += "&format=json"
 	}
-	return c.doRaw("GET", "/api/report?"+q)
+	data, ct, err := c.doRaw("GET", "/api/report?"+q)
+	if err != nil {
+		return nil, ct, err
+	}
+	// An older server ignores the unknown format parameter and answers with
+	// Markdown; fail loudly instead of writing Markdown into a .json file.
+	if strings.EqualFold(format, "json") && !strings.Contains(strings.ToLower(ct), "json") {
+		return nil, ct, errors.New("server returned a non-JSON report; it likely predates format=json support (run the forked server)")
+	}
+	return data, ct, nil
 }
 
 func writeOutput(path string, data []byte) error {

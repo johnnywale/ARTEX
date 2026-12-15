@@ -97,6 +97,7 @@ func TestRunScanFlow(t *testing.T) {
 		case r.Method == "GET" && r.URL.Path == "/api/report":
 			if r.URL.Query().Get("task") == "9" && r.URL.Query().Get("format") == "json" {
 				gotReport = true
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				_, _ = io.WriteString(w, `{"schema":"artex.report/v1","task":{"id":"9","status":"done"},"summary":{"findings":1,"assets":4,"facts":2}}`)
 				return
 			}
