@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -80,6 +82,7 @@ func startRuntime(ctx context.Context) (*runtimeHandle, error) {
 	if err := server.InstallBashShim(priv); err != nil {
 		return nil, errors.New("install bash shim failed: " + err.Error())
 	}
+	seedBbotHome(dataDir, priv)
 	keyLockErr := errors.Join(server.LockDownKeyDir(keyDir), server.LockDownCAKey(dataDir), server.LockDownPrivateDataDirs(dataDir))
 	dsn, _, _ := config.PostgresDSN()
 	selfTest := server.IsolationSelfTest(priv, server.IsolationTargets{
@@ -111,4 +114,78 @@ func startRuntime(ctx context.Context) (*runtimeHandle, error) {
 		server.WithHeadless(),
 	)
 	return &runtimeHandle{srv: srv, mgr: mgr}, nil
+}
+
+// seedBbotHome pre-populates the executor's bbot dependency cache and Ansible
+// collections from image-baked copies (/opt/bbot-cache, /opt/ansible/collections)
+// so bbot scans do not try to install dependencies at runtime (network access /
+// sudo prompts) inside the executor's home.
+func seedBbotHome(dataDir string, priv server.ExecPrivilege) {
+	home := filepath.Join(dataDir, "exec-home")
+	if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
+		return
+	}
+	if src := "/opt/bbot-cache"; dirExists(src) {
+		dst := filepath.Join(home, ".bbot", "cache")
+		if _, err := os.Stat(dst); os.IsNotExist(err) {
+			if err := copyDir(src, dst); err == nil && priv.Enabled {
+				_ = chownTree(filepath.Join(home, ".bbot"), int(priv.UID), int(priv.GID))
+			}
+		}
+	}
+	if src := "/opt/ansible/collections"; dirExists(src) {
+		base := filepath.Join(home, ".ansible")
+		link := filepath.Join(base, "collections")
+		if _, err := os.Lstat(link); os.IsNotExist(err) {
+			if err := os.MkdirAll(base, 0o700); err == nil {
+				_ = os.Symlink(src, link)
+				if priv.Enabled {
+					_ = os.Lchown(base, int(priv.UID), int(priv.GID))
+				}
+			}
+		}
+	}
+}
+
+func dirExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
+}
+
+// copyDir recursively copies src into dst (files, directories, symlinks).
+func copyDir(src, dst string) error {
+	return filepath.WalkDir(src, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return err
+		}
+		return out.Close()
+	})
 }

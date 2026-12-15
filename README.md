@@ -143,13 +143,15 @@ when `--out -`). Each subset report has the same shape plus a `subset` object
 (`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
 findings/facts that reference it.
 
-A slim standalone image is provided by `Dockerfile.adw-cli` (~1.1 GB, built on
+A standalone image is provided by `Dockerfile.adw-cli` (~3.7 GB, built on
 `python:3.12-slim-bookworm`; it carries the CLI, local workers, embedded
-PostgreSQL support, skills, wordlists and the web/recon toolbox — curl, wget,
-nmap, nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq,
-git, dig, nc, ping, openssl, python3 with common libraries — but no web UI,
-Node/Chromium/Playwright, bbot or hydra/john/hashcat; build the main
-`Dockerfile` and run `/app/adw-cli` from that image for the full tool set):
+PostgreSQL support, skills, wordlists and the recon toolbox — curl, wget, nmap,
+nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq, git,
+dig, nc, ping, openssl, python3 with common libraries — plus the browser stack
+(Node, Playwright MCP/CLI, one Chromium + headless shell) and bbot with its
+Ansible collection/dependency cache pre-seeded for the executor. It has no web
+UI and omits hydra/john/hashcat, impacket/scapy, etc.; build the main
+`Dockerfile` and run `/app/adw-cli` from that image for those):
 
 ```bash
 docker build -f Dockerfile.adw-cli -t adw-cli:local .
