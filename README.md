@@ -143,8 +143,13 @@ when `--out -`). Each subset report has the same shape plus a `subset` object
 (`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
 findings/facts that reference it.
 
-A standalone image is provided by `Dockerfile.adw-cli` (built on the runtime
-image so all bundled recon tools are available):
+A slim standalone image is provided by `Dockerfile.adw-cli` (~1.1 GB, built on
+`python:3.12-slim-bookworm`; it carries the CLI, local workers, embedded
+PostgreSQL support, skills, wordlists and the web/recon toolbox — curl, wget,
+nmap, nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq,
+git, dig, nc, ping, openssl, python3 with common libraries — but no web UI,
+Node/Chromium/Playwright, bbot or hydra/john/hashcat; build the main
+`Dockerfile` and run `/app/adw-cli` from that image for the full tool set):
 
 ```bash
 docker build -f Dockerfile.adw-cli -t adw-cli:local .
