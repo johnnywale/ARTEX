@@ -212,3 +212,19 @@ func TestWaitForTask(t *testing.T) {
 		t.Fatal("waitForTask returned nil with an expired context, want context error")
 	}
 }
+
+func TestPGMode(t *testing.T) {
+	cases := map[string]string{
+		"":         "embedded",
+		"embedded": "embedded",
+		"external": "external",
+		"OFF":      "external",
+		"0":        "external",
+	}
+	for raw, want := range cases {
+		t.Setenv("ADW_PG_MODE", raw)
+		if got := pgMode(); got != want {
+			t.Errorf("pgMode() with ADW_PG_MODE=%q = %q, want %q", raw, got, want)
+		}
+	}
+}

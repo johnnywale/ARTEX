@@ -88,10 +88,12 @@ docker compose logs artex | grep "Setup token"
 `adw-cli` runs the assessment engine from the command line without starting the web
 application. It embeds the server runtime (stores, planner/worker engine) and calls
 the same server code directly. Workers run locally in the `adw-cli` process (no
-`artex-runner`, no Docker worker containers); PostgreSQL remains the shared store,
-so it needs the server's PostgreSQL DSN, data/keys directories and skills. Run it
-where the server process runs, for example inside the server container
-(`docker compose exec artex /app/adw-cli scan ...`).
+`artex-runner`, no Docker worker containers) and PostgreSQL is embedded
+(`github.com/fergusstrange/embedded-postgres`): the database binaries, cache and
+persistent data live under `data/embedded-pg` next to the binary (the `/app/data`
+volume in the image), so no external database is required. The first run downloads
+the PostgreSQL binaries; later runs reuse the cache. Set `ADW_PG_MODE=external` to
+use `ARTEX_PG_*` / `ARTEX_PG_DSN` instead.
 
 Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships it
 at `/app/adw-cli`):

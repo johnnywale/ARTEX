@@ -23,9 +23,9 @@ Usage:
   adw-cli version
 
 adw-cli runs the assessment engine in-process (the server code, without the web
-application). Workers run locally in this process; PostgreSQL stays the shared
-store. It reads the server runtime environment: PostgreSQL DSN, data/keys
-directories and skills.
+application) with local workers and an embedded PostgreSQL database under
+data/embedded-pg, so no external database or runner is required. Set
+ADW_PG_MODE=external to use ARTEX_PG_* / ARTEX_PG_DSN instead.
 
 Run "adw-cli scan --help" or "adw-cli report --help" for the flag list.
 `
@@ -49,6 +49,8 @@ func run(args []string) int {
 		return runScan(args[1:])
 	case "report":
 		return runReport(args[1:])
+	case "__embedded-pg-server":
+		return runEmbeddedPGServer(args[1:])
 	case "help", "-h", "--help":
 		fmt.Print(cliUsage)
 		return 0

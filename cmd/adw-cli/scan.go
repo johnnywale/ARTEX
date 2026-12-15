@@ -42,8 +42,9 @@ const scanUsage = `Usage:
 
 adw-cli runs the assessment engine in-process: the same server code, without
 starting the web application. Workers run locally in this process (no
-artex-runner / worker containers); PostgreSQL stays the shared store. It reads
-the server runtime environment (PostgreSQL DSN, data/keys directories, skills).
+artex-runner / worker containers) and PostgreSQL is embedded (data under
+data/embedded-pg), so no external database is required. Set ADW_PG_MODE=external
+to connect to ARTEX_PG_* / ARTEX_PG_DSN instead.
 
 adw-cli scan creates a task for the target, waits for the assessment to settle and
 writes a machine-readable report (default: adw-report.json).
@@ -306,6 +307,15 @@ func runScan(args []string) int {
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
 
+	pg, err := startEmbeddedPGForCLI()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": embedded postgres failed:", err)
+		return 1
+	}
+	if pg != nil {
+		defer pg.stop()
+	}
+
 	rt, err := startRuntime(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, cliName+": start runtime failed:", err)
@@ -525,6 +535,15 @@ func runReport(args []string) int {
 	defer stop()
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
+
+	pg, err := startEmbeddedPGForCLI()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": embedded postgres failed:", err)
+		return 1
+	}
+	if pg != nil {
+		defer pg.stop()
+	}
 
 	rt, err := startRuntime(ctx)
 	if err != nil {
