@@ -66,12 +66,29 @@ docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
     --llm-api-key "$LLM_API_KEY" --out /app/data/report.json
 ```
 
+### Evidence bundle (default)
+
+`scan` and `report` also write an evidence bundle by default to
+`<out base>.bundle` next to the report (e.g. `--out /app/data/report.json` ->
+`/app/data/report.bundle/`). Use `--bundle-dir <dir>` to choose another
+location or `--no-bundle` to skip it.
+
+The bundle contains `manifest.json` (`adw.bundle/v1`: task info, counts,
+warnings, per-file size + SHA-256), `report.json`, `report.md`,
+`report.subsets/<host>.{json,md}`, `assets.json` + `assets.csv`, `findings.json`
++ `findings.csv`, `facts.json`, `commands.json` (tool-call history with
+outputs), `activity.json`, `transcripts/` (agent/planner/worker JSONL logs),
+`workspace/` (task workspace files), `traffic.har` (when traffic was captured),
+`audit.json`, `egress.jsonl`, `coverage.json` and `outcome.json`. Missing
+optional artifacts are skipped and listed in the manifest `warnings`.
+
 ### Export an existing task report
 
 ```bash
 docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
   yhaccenture/adw-cli:latest \
   report --task 1 --format md --out /app/data/report.md
+# -> /app/data/report.md, /app/data/report.subsets/, /app/data/report.bundle/
 ```
 
 ## Required flags & environment
@@ -87,8 +104,9 @@ docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
 | `--scope` | — | Extra scope entry (domain/IP/CIDR), repeatable |
 
 Common flags: `--goal`, `--description`, `--name`, `--company`, `--format json|md`,
-`--out <path|->`, `--subsets-dir`, `--auto-approve` (default true),
-`--task-timeout`, `--poll`, `--stall-after`, `--timeout`, `--quiet`, `--wait=false`.
+`--out <path|->`, `--subsets-dir`, `--bundle-dir <dir>` (default `<out base>.bundle`),
+`--no-bundle`, `--auto-approve` (default true), `--task-timeout`, `--poll`,
+`--stall-after`, `--timeout`, `--quiet`, `--wait=false`.
 
 ## Volumes & runtime notes
 

@@ -72,6 +72,14 @@ scan flags:
   --subsets-dir <dir>   directory for per-host/subdomain subset reports
                         (default: <out base>.subsets next to the report; skipped
                         when --out -)
+  --bundle-dir <dir>    evidence bundle output directory (default:
+                        <out base>.bundle next to the report; "adw-report.bundle"
+                        when --out -). The bundle contains report.json, report.md,
+                        report.subsets/, assets.json+csv, findings.json+csv,
+                        facts.json, commands.json, activity.json, transcripts/,
+                        workspace/, traffic.har, audit.json, egress.jsonl,
+                        coverage.json, outcome.json and manifest.json
+  --no-bundle           skip writing the evidence bundle
   --auto-approve        accept approval requests automatically (default true)
   --seed-first-intent   start with one seed intent right away (default true)
   --coverage            enable the coverage feature (default true)
@@ -89,6 +97,8 @@ report flags:
   --subsets-dir <dir>   directory for per-host/subdomain subset reports
                         (default: <out base>.subsets next to the report; skipped
                         when --out -)
+  --bundle-dir <dir>    evidence bundle output directory (default: <out base>.bundle)
+  --no-bundle           skip writing the evidence bundle
 `
 
 // stringList is a repeatable string flag (--scope a --scope b).
@@ -235,6 +245,8 @@ type scanOptions struct {
 	out         string
 	format      string
 	subsetsDir  string
+	bundleDir   string
+	noBundle    bool
 	autoApprove bool
 	wait        bool
 	seedFirst   bool
@@ -270,6 +282,8 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.out, "out", defaultOut, "report output path, - for stdout")
 	fs.StringVar(&opts.format, "format", "json", "report format: json or md")
 	fs.StringVar(&opts.subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
+	fs.StringVar(&opts.bundleDir, "bundle-dir", "", "evidence bundle output directory (default: <out base>.bundle)")
+	fs.BoolVar(&opts.noBundle, "no-bundle", false, "skip writing the evidence bundle")
 	fs.BoolVar(&opts.autoApprove, "auto-approve", true, "accept approval requests automatically")
 	fs.BoolVar(&opts.wait, "wait", true, "wait for the task to settle")
 	fs.BoolVar(&opts.seedFirst, "seed-first-intent", true, "start with one seed intent")
@@ -453,6 +467,16 @@ func runScan(args []string) int {
 		fmt.Fprintln(os.Stderr, cliName+": write subset reports failed:", err)
 		return 1
 	}
+	if !opts.noBundle {
+		dir := strings.TrimSpace(opts.bundleDir)
+		if dir == "" {
+			dir = defaultBundleDir(outPath)
+		}
+		if err := writeBundle(ctx, srv, taskID, dir, progress); err != nil {
+			fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -560,11 +584,15 @@ func runReport(args []string) int {
 		out        string
 		format     string
 		subsetsDir string
+		bundleDir  string
+		noBundle   bool
 	)
 	fs.StringVar(&taskID, "task", "", "task id to export (required)")
 	fs.StringVar(&out, "out", defaultOut, "output path, - for stdout")
 	fs.StringVar(&format, "format", "json", "report format: json or md")
 	fs.StringVar(&subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
+	fs.StringVar(&bundleDir, "bundle-dir", "", "evidence bundle output directory (default: <out base>.bundle)")
+	fs.BoolVar(&noBundle, "no-bundle", false, "skip writing the evidence bundle")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, scanUsage)
@@ -621,6 +649,16 @@ func runReport(args []string) int {
 	if err := writeSubsetReports(ctx, rt.srv, taskID, format, out, subsetsDir, progress); err != nil {
 		fmt.Fprintln(os.Stderr, cliName+": write subset reports failed:", err)
 		return 1
+	}
+	if !noBundle {
+		dir := strings.TrimSpace(bundleDir)
+		if dir == "" {
+			dir = defaultBundleDir(out)
+		}
+		if err := writeBundle(ctx, rt.srv, taskID, dir, progress); err != nil {
+			fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
+			return 1
+		}
 	}
 	return 0
 }

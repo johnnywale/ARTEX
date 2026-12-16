@@ -134,9 +134,23 @@ gates.
 Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
 (repeatable), `--credential domain:username:password[:note]` (repeatable test
 accounts, surfaced to workers as task credentials for authenticated/browser
-login testing), `--format json|md`, `--out -` (stdout), `--wait=false` (create
-and return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
-`--quiet`.
+login testing), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
+`--no-bundle`, `--wait=false` (create and return the task id), `--task-timeout`,
+`--poll`, `--stall-after`, `--timeout`, `--quiet`.
+
+Every `scan` and `report` run also writes an **evidence bundle** by default into
+`<out base>.bundle` next to the report (e.g. `adw-report.json` ->
+`adw-report.bundle/`; `adw-report.bundle/` in the current directory when
+`--out -`). Override the location with `--bundle-dir <dir>` or skip it with
+`--no-bundle`. The bundle contains: `manifest.json` (schema `adw.bundle/v1`,
+task info, counts, warnings and per-file size/SHA-256), `report.json`,
+`report.md`, `report.subsets/<host>.{json,md}`, `assets.json` + `assets.csv`,
+`findings.json` + `findings.csv`, `facts.json`, `commands.json` (full tool-call
+history with outputs), `activity.json` (activity timeline), `transcripts/`
+(agent/planner/worker JSONL transcripts), `workspace/` (task workspace files),
+`traffic.har` (when HTTP traffic was captured), `audit.json`, `egress.jsonl`,
+`coverage.json`, and `outcome.json`. Missing optional artifacts are skipped and
+listed under `warnings` in the manifest.
 
 In addition to the task-level report, `scan` and `report` write one report per
 discovered host subset (each domain, subdomain or IP in the task's assets) into
