@@ -109,22 +109,25 @@ func (s *Server) BundleActivity(ctx context.Context, taskRef string) ([]db.Activ
 }
 
 // BundleAudit returns the task guard's audit entries and attribution counts
-// (the payload of GET /api/audit).
-func (s *Server) BundleAudit(taskRef string) (map[string]any, error) {
+// (the payload of GET /api/audit). The guard keeps these in memory only, so a
+// persisted task resolved after a restart has none: callers treat empty results
+// as "not recorded" rather than "no decisions".
+func (s *Server) BundleAudit(taskRef string) (entries []any, attributions map[string]int, err error) {
 	t := s.m.ResolveTask(taskRef)
 	if t == nil {
-		return nil, fmt.Errorf("task %s not found", taskRef)
+		return nil, nil, fmt.Errorf("task %s not found", taskRef)
 	}
-	entries := []any{}
-	attributions := map[string]int{}
+	entries = []any{}
+	attributions = map[string]int{}
 	if t.Guard != nil {
-		entries = make([]any, 0, len(t.Guard.Audit()))
-		for _, e := range t.Guard.Audit() {
+		audit := t.Guard.Audit()
+		entries = make([]any, 0, len(audit))
+		for _, e := range audit {
 			entries = append(entries, e)
 		}
 		attributions = t.Guard.Attributions()
 	}
-	return map[string]any{"entries": entries, "attributions": attributions}, nil
+	return entries, attributions, nil
 }
 
 // BundleCoverage returns the task's coverage view (asset coverage by type,

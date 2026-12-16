@@ -73,12 +73,13 @@ scan flags:
                         (default: <out base>.subsets next to the report; skipped
                         when --out -)
   --bundle-dir <dir>    evidence bundle output directory (default:
-                        <out base>.bundle next to the report; "adw-report.bundle"
-                        when --out -). The bundle contains report.json, report.md,
-                        report.subsets/, assets.json+csv, findings.json+csv,
-                        facts.json, commands.json, activity.json, transcripts/,
-                        workspace/, traffic.har, audit.json, egress.jsonl,
-                        coverage.json, outcome.json and manifest.json
+                        <out base>.bundle next to the report; no bundle when
+                        --out - unless --bundle-dir is given). The bundle contains
+                        report.json, report.md, report.subsets/, assets.json+csv,
+                        findings.json+csv, facts.json, commands.json, activity.json,
+                        transcripts/, workspace/, traffic.har, audit.json,
+                        egress.jsonl, coverage.json, outcome.json and manifest.json
+                        (files are owner-only: bundles carry credentials/transcripts)
   --no-bundle           skip writing the evidence bundle
   --auto-approve        accept approval requests automatically (default true)
   --seed-first-intent   start with one seed intent right away (default true)
@@ -97,7 +98,8 @@ report flags:
   --subsets-dir <dir>   directory for per-host/subdomain subset reports
                         (default: <out base>.subsets next to the report; skipped
                         when --out -)
-  --bundle-dir <dir>    evidence bundle output directory (default: <out base>.bundle)
+  --bundle-dir <dir>    evidence bundle output directory (default: <out base>.bundle;
+                        no bundle when --out - unless --bundle-dir is given)
   --no-bundle           skip writing the evidence bundle
 `
 
@@ -349,6 +351,13 @@ func runScan(args []string) int {
 		return 1
 	}
 	defer rt.Close()
+	// Make the browser MCP available to scan workers (login flows, JS-rendered
+	// pages). Best effort: without Playwright the CLI falls back to its tools.
+	// Skipped for `report`, which never runs agents and must not pay the
+	// MCP discovery startup cost.
+	if err := rt.srv.EnableBrowserMCP(ctx); err != nil {
+		progress("browser MCP unavailable; agents can still use the playwright CLI: %v", err)
+	}
 	srv := rt.srv
 
 	// LLM selection: resolve against the active configuration, apply only when
@@ -468,13 +477,11 @@ func runScan(args []string) int {
 		return 1
 	}
 	if !opts.noBundle {
-		dir := strings.TrimSpace(opts.bundleDir)
-		if dir == "" {
-			dir = defaultBundleDir(outPath)
-		}
-		if err := writeBundle(ctx, srv, taskID, dir, progress); err != nil {
-			fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
-			return 1
+		if dir, ok := resolveBundleDir(outPath, opts.bundleDir); ok {
+			if err := writeBundle(ctx, srv, taskID, dir, progress); err != nil {
+				fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
+				return 1
+			}
 		}
 	}
 	return 0
@@ -651,13 +658,11 @@ func runReport(args []string) int {
 		return 1
 	}
 	if !noBundle {
-		dir := strings.TrimSpace(bundleDir)
-		if dir == "" {
-			dir = defaultBundleDir(out)
-		}
-		if err := writeBundle(ctx, rt.srv, taskID, dir, progress); err != nil {
-			fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
-			return 1
+		if dir, ok := resolveBundleDir(out, bundleDir); ok {
+			if err := writeBundle(ctx, rt.srv, taskID, dir, progress); err != nil {
+				fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
+				return 1
+			}
 		}
 	}
 	return 0
@@ -702,23 +707,36 @@ func writeSubsetReports(ctx context.Context, srv *server.Server, taskID, format,
 	if !strings.EqualFold(format, "json") {
 		ext = ".md"
 	}
+	if len(reports) == 0 {
+		if progress != nil {
+			progress("subsets: no host subsets discovered")
+		}
+		return nil
+	}
 	used := map[string]int{}
+	files := make(map[string][]byte, len(reports))
 	for _, r := range reports {
 		name := sanitizeSubsetName(r.Host)
 		used[name]++
 		if used[name] > 1 {
 			name = fmt.Sprintf("%s-%d", name, used[name])
 		}
-		if err := writeOutput(filepath.Join(dir, name+ext), r.Data); err != nil {
-			return err
+		files[name+ext] = r.Data
+	}
+	// Stage in a temp directory and swap into place so stale subset files from
+	// an earlier run of the same output path do not survive.
+	if err := replaceDir(dir, func(tmpDir string) error {
+		for name, data := range files {
+			if err := writeOutput(filepath.Join(tmpDir, name), data); err != nil {
+				return err
+			}
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	if progress != nil {
-		if len(reports) == 0 {
-			progress("subsets: no host subsets discovered")
-		} else {
-			progress("subsets: wrote %d report(s) to %s", len(reports), dir)
-		}
+		progress("subsets: wrote %d report(s) to %s", len(reports), dir)
 	}
 	return nil
 }

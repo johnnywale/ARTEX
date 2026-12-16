@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,13 +18,55 @@ func TestDefaultBundleDir(t *testing.T) {
 		{"/app/data/report.json", "/app/data/report.bundle"},
 		{"/app/data/report.md", "/app/data/report.bundle"},
 		{"out/nested/scan.json", "out/nested/scan.bundle"},
-		{"-", "adw-report.bundle"},
-		{"", "adw-report.bundle"},
+		{"-", ""},
+		{"", ""},
 	}
 	for _, c := range cases {
 		if got := defaultBundleDir(c.out); got != c.want {
 			t.Errorf("defaultBundleDir(%q) = %q, want %q", c.out, got, c.want)
 		}
+	}
+}
+
+func TestResolveBundleDir(t *testing.T) {
+	if d, ok := resolveBundleDir("/tmp/out/report.json", ""); !ok || d != "/tmp/out/report.bundle" {
+		t.Errorf("default: got (%q,%v)", d, ok)
+	}
+	if d, ok := resolveBundleDir("/tmp/out/report.json", "/x/custom"); !ok || d != "/x/custom" {
+		t.Errorf("explicit: got (%q,%v)", d, ok)
+	}
+	if d, ok := resolveBundleDir("-", ""); ok || d != "" {
+		t.Errorf("stdout default should skip bundle, got (%q,%v)", d, ok)
+	}
+	if d, ok := resolveBundleDir("-", "/x/custom"); !ok || d != "/x/custom" {
+		t.Errorf("stdout explicit: got (%q,%v)", d, ok)
+	}
+}
+
+func TestReplaceDirSwapsAndRemovesStaleFiles(t *testing.T) {
+	dir := t.TempDir() + "/out.bundle"
+	if err := replaceDir(dir, func(tmp string) error {
+		return os.WriteFile(filepath.Join(tmp, "old.txt"), []byte("old"), 0o600)
+	}); err != nil {
+		t.Fatalf("first replaceDir: %v", err)
+	}
+	if err := replaceDir(dir, func(tmp string) error {
+		return os.WriteFile(filepath.Join(tmp, "new.txt"), []byte("new"), 0o600)
+	}); err != nil {
+		t.Fatalf("second replaceDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.txt")); !os.IsNotExist(err) {
+		t.Errorf("stale file survived replaceDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.txt")); err != nil {
+		t.Errorf("new file missing: %v", err)
+	}
+	// a failed populate must keep the previous directory intact
+	if err := replaceDir(dir, func(tmp string) error { return errors.New("boom") }); err == nil {
+		t.Fatal("expected error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.txt")); err != nil {
+		t.Errorf("previous dir damaged by failed populate: %v", err)
 	}
 }
 

@@ -71,7 +71,8 @@ docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
 `scan` and `report` also write an evidence bundle by default to
 `<out base>.bundle` next to the report (e.g. `--out /app/data/report.json` ->
 `/app/data/report.bundle/`). Use `--bundle-dir <dir>` to choose another
-location or `--no-bundle` to skip it.
+location or `--no-bundle` to skip it; with `--out -` no bundle is written unless
+`--bundle-dir` is given.
 
 The bundle contains `manifest.json` (`adw.bundle/v1`: task info, counts,
 warnings, per-file size + SHA-256), `report.json`, `report.md`,
@@ -79,8 +80,11 @@ warnings, per-file size + SHA-256), `report.json`, `report.md`,
 + `findings.csv`, `facts.json`, `commands.json` (tool-call history with
 outputs), `activity.json`, `transcripts/` (agent/planner/worker JSONL logs),
 `workspace/` (task workspace files), `traffic.har` (when traffic was captured),
-`audit.json`, `egress.jsonl`, `coverage.json` and `outcome.json`. Missing
-optional artifacts are skipped and listed in the manifest `warnings`.
+`audit.json` (when audit entries were recorded), `egress.jsonl`,
+`coverage.json` and `outcome.json`. Missing optional artifacts are skipped and
+listed in the manifest `warnings`. The bundle is written atomically (temp dir
+swapped into place) and is owner-only (`0700` dirs / `0600` files) because it
+contains transcripts, command output and test credentials.
 
 ### Export an existing task report
 
