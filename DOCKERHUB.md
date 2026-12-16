@@ -1,9 +1,9 @@
 # adw-cli
 
-Standalone headless CLI for [ARTEX](https://github.com/johnnywale/ARTEX) — an AI
-autonomous security assessment engine. `adw-cli` runs the full assessment engine
-in-process: local workers, an embedded PostgreSQL database, the recon/browser
-toolbox and the bundled skills. No external database, runner, or web UI needed.
+Internal security scan tool — a standalone headless CLI that runs an autonomous
+security assessment engine in-process: local workers, an embedded PostgreSQL
+database, the recon/browser toolbox and bundled skills. No external database,
+runner, or web UI needed.
 
 > **Authorized testing only.** Use `adw-cli` exclusively against systems you own
 > or have explicit written permission to assess, within the scope you declare.
@@ -94,18 +94,13 @@ Common flags: `--goal`, `--description`, `--name`, `--company`, `--format json|m
 
 - `/app/data` — embedded PostgreSQL data, task state, reports, executor home
   (`exec-home/`). Mount a volume to keep tasks across runs.
-- `/app/keys` — JWT/CA key material (`ARTEX_JWT_KEY_DIR=/app/keys` is preset).
-- The agent's tools run as unprivileged uid `10001` (`artex-exec`).
-- Database is embedded (`data/embedded-pg`). Set `ADW_PG_MODE=external` with
-  `ARTEX_PG_*` / `ARTEX_PG_DSN` to use an external PostgreSQL instead.
+- `/app/keys` — JWT/CA key material. Mount a volume to keep keys across runs.
+- The agent's tools run as unprivileged uid `10001`.
+- Database is embedded (`data/embedded-pg`). Set `ADW_PG_MODE=external` to use
+  an external PostgreSQL instead.
 - Auto-approval enables `target_gate: false` and `turbo: true` on the task; it
   does **not** widen scope — the scope provisioned from `--target` / `--scope` is
   enforced by the sandbox proxy.
 - Each scan also writes per-host subset reports under `<out base>.subsets/`.
 - The slim tag has no browser MCP/Chromium and no `bbot`; for JS-heavy SPAs,
   login-gated flows, or `bbot` recon use `latest`.
-
-## Links
-
-- Source, issues, and full documentation: https://github.com/johnnywale/ARTEX
-- Dockerfile: `Dockerfile.adw-cli` in the ARTEX repository
