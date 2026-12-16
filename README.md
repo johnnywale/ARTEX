@@ -158,7 +158,13 @@ flows. It has no web
 UI and omits hydra/john/hashcat, impacket/scapy, etc.; build the main
 `Dockerfile` and run `/app/adw-cli` from that image for those):
 
+Prebuilt images are published on Docker Hub: `yhaccenture/adw-cli:latest`
+(browser stack + bbot, ~1.0 GB compressed) and `yhaccenture/adw-cli:slim`
+(~258 MB, no browser/bbot; `linux/arm64`). See `DOCKERHUB.md` for the full
+usage description.
+
 ```bash
+docker pull yhaccenture/adw-cli:latest
 docker build -f Dockerfile.adw-cli -t adw-cli:local .
 docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys adw-cli:local \
   scan --target https://example.com --llm-provider openai-responses \
