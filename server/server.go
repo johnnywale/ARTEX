@@ -554,6 +554,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 	var extraBody string
 	var sessionHeaderKey string
 	var userAgent string
+	var priceIn, priceOut, priceCR, priceCW float64
 	var affinityOptions llmpolicy.Options
 	var retry db.RetryOverride
 	clearCustomHeaders := format != "bedrock-gateway"
@@ -575,6 +576,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 			maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
 			sessionHeaderKey = p.SessionHeaderKey
 			userAgent = p.UserAgent
+			priceIn, priceOut, priceCR, priceCW = p.PriceInputPerM, p.PriceOutputPerM, p.PriceCacheReadPerM, p.PriceCacheWritePerM
 			affinityOptions = p.Options
 			retry = p.Retry
 			break
@@ -587,6 +589,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, ExtraBody: extraBody, SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent, Options: affinityOptions,
 		Retry: retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
+		PriceInputPerM: priceIn, PriceOutputPerM: priceOut, PriceCacheReadPerM: priceCR, PriceCacheWritePerM: priceCW,
 	}, nil
 }
 
@@ -5273,10 +5276,16 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		s.writeReportJSON(w, r, t, findings, counts, ledger, quality)
 		return
 	}
+	var outcome *db.TaskOutcome
+	if s.m.pg != nil {
+		if o, oerr := s.m.pg.TaskOutcome(r.Context(), taskID); oerr == nil {
+			outcome = &o
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
-		Quality: quality,
+		Quality: quality, Outcome: outcome,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

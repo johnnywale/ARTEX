@@ -110,9 +110,20 @@ docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
 Common flags: `--goal`, `--description`, `--name`, `--company`, `--format json|md`,
 `--out <path|->`, `--subsets-dir`, `--bundle-dir <dir>` (default `<out base>.bundle`),
 `--no-bundle`, `--traffic-capture` (default true: record HTTP traffic and let
-agents bind exchanges to findings; `=false` disables), `--auto-approve` (default
+agents bind exchanges to findings; `=false` disables), `--price-input-per-m`,
+`--price-output-per-m`, `--price-cache-read-per-m`, `--price-cache-write-per-m`
+(EUR per 1M tokens, stored on the active LLM profile), `--auto-approve` (default
 true), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`, `--quiet`,
 `--wait=false`.
+
+The report outcome (`report.json` → `outcome`, bundle `outcome.json`, Markdown
+summary) includes token totals and an estimated LLM cost `outcome.cost`
+(`currency` EUR, `priced`, `fresh_input_tokens`, `input_cost`, `output_cost`,
+`cache_read_cost`, `cache_write_cost`, `total`, `prices` per 1M tokens). Fresh
+input = input − cache read − cache write; without configured profile prices the
+cost is `priced: false` with zero amounts and a note. With traffic capture on,
+findings carry bound traffic (`traffic_count > 0`), PoCs cite traffic ids, and
+the bundle includes `traffic.har`.
 
 ## Volumes & runtime notes
 

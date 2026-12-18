@@ -299,6 +299,7 @@ func writeBundle(ctx context.Context, srv *server.Server, taskID, dir string, pr
 	cmdCount, actCount, subsetCount, transcripts := 0, 0, 0, 0
 	trafficExported, trafficMatched := 0, 0
 	fileCount := 0
+	var outcome *db.TaskOutcome
 	var summary map[string]any
 
 	err = replaceDir(dir, func(tmpDir string) error {
@@ -391,10 +392,11 @@ func writeBundle(ctx context.Context, srv *server.Server, taskID, dir string, pr
 		} else if err := b.writeJSON("coverage.json", cov); err != nil {
 			return err
 		}
-		if outcome, err := srv.BundleOutcome(ctx, taskID); err != nil {
+		if o, err := srv.BundleOutcome(ctx, taskID); err != nil {
 			warnings = append(warnings, "outcome: "+err.Error())
-		} else if outcome != nil {
-			if err := b.writeJSON("outcome.json", outcome); err != nil {
+		} else if o != nil {
+			outcome = o
+			if err := b.writeJSON("outcome.json", o); err != nil {
 				return err
 			}
 		}
@@ -465,6 +467,10 @@ func writeBundle(ctx context.Context, srv *server.Server, taskID, dir string, pr
 		if trafficMatched > 0 {
 			summary["traffic_exchanges"] = trafficMatched
 			summary["traffic_exported"] = trafficExported
+		}
+		if outcome != nil {
+			summary["tokens"] = outcome.Tokens
+			summary["cost"] = outcome.Cost
 		}
 		manifest := bundleManifest{
 			Schema:      bundleSchema,

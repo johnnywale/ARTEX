@@ -310,12 +310,54 @@ func (s *Server) MarkdownReport(ctx context.Context, taskRef string) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
+	var outcome *db.TaskOutcome
+	if s.m.pg != nil {
+		if taskID, perr := strconv.ParseInt(t.ID, 10, 64); perr == nil {
+			if o, oerr := s.m.pg.TaskOutcome(ctx, taskID); oerr == nil {
+				outcome = &o
+			}
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
-		Quality: quality,
+		Quality: quality, Outcome: outcome,
 	})
 	return []byte(md), nil
+}
+
+// LLMProfilePrices carries the per-1M-token prices (EUR) of the active LLM
+// profile, as used by the outcome cost estimate.
+type LLMProfilePrices struct {
+	InputPerM      float64
+	OutputPerM     float64
+	CacheReadPerM  float64
+	CacheWritePerM float64
+}
+
+// SetActiveProfilePrices stores per-1M-token prices (EUR) on the active LLM
+// profile so task outcomes and reports can estimate LLM cost. Existing values
+// are kept for fields the caller leaves at zero? No: all four are written
+// together (0 means unpriced for that bucket).
+func (s *Server) SetActiveProfilePrices(p LLMProfilePrices) error {
+	if s.m == nil || s.m.pg == nil {
+		return errors.New("database unavailable")
+	}
+	prof, err := s.m.pg.ActiveProfile()
+	if err != nil {
+		return err
+	}
+	if prof == nil {
+		return errors.New("no active LLM profile")
+	}
+	prof.PriceInputPerM = p.InputPerM
+	prof.PriceOutputPerM = p.OutputPerM
+	prof.PriceCacheReadPerM = p.CacheReadPerM
+	prof.PriceCacheWritePerM = p.CacheWritePerM
+	if _, err := s.m.pg.SaveProfile(prof); err != nil {
+		return err
+	}
+	return nil
 }
 
 // NamedReport is one generated report document: the subset host it covers and

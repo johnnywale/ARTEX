@@ -138,8 +138,22 @@ login testing), `--traffic-capture` (default true: records HTTP traffic through
 the built-in proxy and lets agents bind captured exchanges to findings so the
 report carries bound traffic evidence and `traffic.har`; `--traffic-capture=false`
 disables), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
-`--no-bundle`, `--wait=false` (create and return the task id), `--task-timeout`,
-`--poll`, `--stall-after`, `--timeout`, `--quiet`.
+`--no-bundle`, `--price-input-per-m`, `--price-output-per-m`,
+`--price-cache-read-per-m`, `--price-cache-write-per-m` (EUR per 1M tokens,
+stored on the active LLM profile for cost estimation), `--wait=false` (create and
+return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
+`--quiet`.
+
+The report outcome (`report.json` → `outcome`, bundle `outcome.json`, and the
+Markdown summary) carries token totals (`input_tokens`, `output_tokens`,
+`cache_read_tokens`, `cache_write_tokens`) and an estimated LLM cost
+`outcome.cost`: `currency` (EUR), `priced`, `fresh_input_tokens`, `input_cost`,
+`output_cost`, `cache_read_cost`, `cache_write_cost`, `total`, and the `prices`
+used (per 1M tokens). Fresh input is `input - cache read - cache write`. When the
+profile has no prices configured the cost is reported as `priced: false` with
+zero amounts and a note (never a fake zero cost). With `--traffic-capture`
+(default true) findings also carry bound traffic exchanges (`traffic_count > 0`),
+the PoC cites the captured traffic ids, and the bundle exports `traffic.har`.
 
 Every `scan` and `report` run also writes an **evidence bundle** by default into
 `<out base>.bundle` next to the report (e.g. `adw-report.json` ->
