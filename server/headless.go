@@ -517,3 +517,22 @@ func (s *Server) EnableBrowserMCP(ctx context.Context) error {
 	}
 	return nil
 }
+
+// EnableTrafficCapture turns the recording proxy and agent traffic binding on
+// (or off) for headless runs. Must be called before tasks are created: agents
+// built afterwards pick up the proxy environment, MITM CA and traffic tools,
+// and the browser MCP is re-pointed at the recording proxy. With capture on,
+// workers can bind captured HTTP exchanges to findings (report_finding
+// traffic_refs) so reports carry verified evidence and traffic.har is exported.
+func (s *Server) EnableTrafficCapture(on bool) error {
+	if s.m == nil || s.m.pg == nil {
+		return errors.New("database unavailable")
+	}
+	if err := s.m.SetTrafficEnabled(on); err != nil {
+		return err
+	}
+	if err := s.m.pg.SetBool(settingAgentTrafficBinding, on); err != nil {
+		return err
+	}
+	return nil
+}

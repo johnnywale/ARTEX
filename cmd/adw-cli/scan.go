@@ -59,6 +59,10 @@ scan flags:
   --credential <spec>   test account for authenticated testing, repeatable:
                         domain:username:password[:note] (surfaced to workers
                         as a task credential)
+  --traffic-capture     record HTTP traffic through the built-in proxy and
+                        allow agents to bind captured exchanges to findings so
+                        reports carry verified evidence and traffic.har (default
+                        true; use --traffic-capture=false to disable)
   --llm-provider <p>    LLM provider/format: anthropic | openai | openai-responses |
                         ollama | bedrock-gateway
                         (default $ADW_LLM_PROVIDER; omitted = keep the active LLM)
@@ -233,31 +237,32 @@ func applyLLMPlan(srv *server.Server, plan llmPlan, progress func(string, ...any
 }
 
 type scanOptions struct {
-	target      string
-	goal        string
-	description string
-	name        string
-	company     string
-	scopes      stringList
-	credentials stringList
-	llmProvider string
-	llmModel    string
-	llmBaseURL  string
-	llmAPIKey   string
-	out         string
-	format      string
-	subsetsDir  string
-	bundleDir   string
-	noBundle    bool
-	autoApprove bool
-	wait        bool
-	seedFirst   bool
-	coverage    bool
-	taskTimeout int
-	poll        time.Duration
-	stallAfter  time.Duration
-	timeout     time.Duration
-	quiet       bool
+	target         string
+	goal           string
+	description    string
+	name           string
+	company        string
+	scopes         stringList
+	credentials    stringList
+	trafficCapture bool
+	llmProvider    string
+	llmModel       string
+	llmBaseURL     string
+	llmAPIKey      string
+	out            string
+	format         string
+	subsetsDir     string
+	bundleDir      string
+	noBundle       bool
+	autoApprove    bool
+	wait           bool
+	seedFirst      bool
+	coverage       bool
+	taskTimeout    int
+	poll           time.Duration
+	stallAfter     time.Duration
+	timeout        time.Duration
+	quiet          bool
 }
 
 func defaultGoal(target string) string {
@@ -277,6 +282,7 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.company, "company", "", "company that owns the scope")
 	fs.Var(&opts.scopes, "scope", "extra scope entry (domain, IP or CIDR); repeatable")
 	fs.Var(&opts.credentials, "credential", "test account domain:username:password[:note]; repeatable")
+	fs.BoolVar(&opts.trafficCapture, "traffic-capture", true, "record HTTP traffic and allow binding it to findings (verified evidence, traffic.har)")
 	fs.StringVar(&opts.llmProvider, "llm-provider", os.Getenv("ADW_LLM_PROVIDER"), "LLM provider/format for this scan")
 	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
 	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
@@ -351,6 +357,14 @@ func runScan(args []string) int {
 		return 1
 	}
 	defer rt.Close()
+	// Enable the recording proxy + agent traffic binding before any task is
+	// created so workers get the proxy env/CA and traffic tools and findings can
+	// carry bound, verified HTTP evidence (and traffic.har is written to the bundle).
+	if opts.trafficCapture {
+		if err := rt.srv.EnableTrafficCapture(true); err != nil {
+			progress("traffic capture unavailable; findings will stay unverified: %v", err)
+		}
+	}
 	// Make the browser MCP available to scan workers (login flows, JS-rendered
 	// pages). Best effort: without Playwright the CLI falls back to its tools.
 	// Skipped for `report`, which never runs agents and must not pay the

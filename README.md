@@ -134,7 +134,10 @@ gates.
 Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
 (repeatable), `--credential domain:username:password[:note]` (repeatable test
 accounts, surfaced to workers as task credentials for authenticated/browser
-login testing), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
+login testing), `--traffic-capture` (default true: records HTTP traffic through
+the built-in proxy and lets agents bind captured exchanges to findings so the
+report carries bound traffic evidence and `traffic.har`; `--traffic-capture=false`
+disables), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
 `--no-bundle`, `--wait=false` (create and return the task id), `--task-timeout`,
 `--poll`, `--stall-after`, `--timeout`, `--quiet`.
 

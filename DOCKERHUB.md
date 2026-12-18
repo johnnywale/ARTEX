@@ -109,8 +109,10 @@ docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
 
 Common flags: `--goal`, `--description`, `--name`, `--company`, `--format json|md`,
 `--out <path|->`, `--subsets-dir`, `--bundle-dir <dir>` (default `<out base>.bundle`),
-`--no-bundle`, `--auto-approve` (default true), `--task-timeout`, `--poll`,
-`--stall-after`, `--timeout`, `--quiet`, `--wait=false`.
+`--no-bundle`, `--traffic-capture` (default true: record HTTP traffic and let
+agents bind exchanges to findings; `=false` disables), `--auto-approve` (default
+true), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`, `--quiet`,
+`--wait=false`.
 
 ## Volumes & runtime notes
 
