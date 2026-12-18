@@ -163,8 +163,8 @@ when `--out -`). Each subset report has the same shape plus a `subset` object
 (`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
 findings/facts that reference it.
 
-A standalone image is provided by `Dockerfile.adw-cli` (~4.0 GB, built on
-`python:3.12-slim-bookworm`; it carries the CLI, local workers, embedded
+A standalone image is provided by `Dockerfile.adw-cli` (~4.2 GB, built on
+`public.ecr.aws/amazonlinux/amazonlinux:2023`; it carries the CLI, local workers, embedded
 PostgreSQL support, skills, wordlists and the recon toolbox — curl, wget, nmap,
 nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq, git,
 dig, nc, ping, openssl, python3 with common libraries — plus the browser stack

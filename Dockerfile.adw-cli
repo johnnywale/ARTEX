@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Standalone adw-cli image: the assessment engine runs in-process with local
+# Standalone adw-cli image (Amazon Linux 2023 base): the assessment engine runs in-process with local
 # workers and an embedded PostgreSQL database, so the container needs no
 # external database or artex-runner and ships no web UI. It carries the recon
 # toolbox (curl, wget, nmap, nuclei + templates, httpx, subfinder, katana, ffuf,
@@ -19,7 +19,7 @@
 # build the main Dockerfile and run /app/adw-cli from that image.
 
 ARG ARTEX_IMAGE=ghcr.io/baarai/artex:0.7.1
-ARG NODE_IMAGE=node:22-bookworm-slim
+ARG BASE_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023
 
 # ------------------------------------------------------------- Go binary ---
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
@@ -39,38 +39,51 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM ${ARTEX_IMAGE} AS tools
 
 # ------------------------- Node + Playwright packages (single version) -------
-FROM ${NODE_IMAGE} AS node
+FROM ${BASE_IMAGE} AS node
 ARG PLAYWRIGHT_MCP_VERSION=0.0.86
 ARG PLAYWRIGHT_CLI_VERSION=0.1.25
 ARG PLAYWRIGHT_VERSION=1.65.1
-RUN npm install -g \
+RUN dnf install -y --setopt=install_weak_deps=False nodejs22 nodejs22-npm \
+    && npm config set prefix /usr/local \
+    && npm install -g \
       "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
       "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" \
-      "playwright@${PLAYWRIGHT_VERSION}"
+      "playwright@${PLAYWRIGHT_VERSION}" \
+    && dnf clean all && rm -rf /var/cache/dnf
 
 # ---------------------------------------------------------------- runtime ---
-FROM python:3.12-slim-bookworm
+FROM ${BASE_IMAGE}
 ARG ARTEX_VERSION=dev
 ARG TARGETARCH
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl wget jq git unzip xz-utils procps \
-      dnsutils iputils-ping netcat-openbsd openssl nmap whois \
-      openssh-client sudo gcc make libssl-dev p7zip-full \
-    && rm -rf /var/lib/apt/lists/*
+RUN dnf install -y --allowerasing --setopt=install_weak_deps=False \
+      ca-certificates curl wget jq git unzip xz procps-ng \
+      bind-utils iputils nmap-ncat nmap whois openssh-clients openssl \
+      sudo gcc make openssl-devel p7zip p7zip-plugins \
+      python3.12 python3.12-pip shadow-utils util-linux nodejs22 \
+      nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm libxkbcommon \
+      libXcomposite libXdamage libXfixes libXrandr libXext libX11 libxcb libxshmfence \
+      libXrender libXi libXtst \
+      mesa-libgbm mesa-libGL mesa-libEGL pango cairo alsa-lib \
+      fontconfig freetype dejavu-sans-fonts libatomic \
+    && dnf clean all && rm -rf /var/cache/dnf \
+    && ln -sf /usr/bin/python3.12 /usr/local/bin/python3.12 \
+    && ln -sf python3.12 /usr/local/bin/python3 \
+    && ln -sf python3.12 /usr/local/bin/python
 
 # Node + Playwright packages from the node stage; one Chromium build + headless
 # shell in a world-readable path (the executor uid must be able to launch it).
+# Chromium runtime libraries are installed above via dnf (Playwright's
+# --with-deps only supports Debian/Ubuntu).
 COPY --from=node /usr/local/bin/ /usr/local/bin/
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/* \
+RUN playwright install chromium \
     && chmod -R a+rX /opt/ms-playwright \
     && ln -sf "$(find /opt/ms-playwright -path '*/chrome-linux*/chrome' -type f | head -1)" /usr/bin/chromium
 
 # Python libraries agent-generated scripts commonly import.
-RUN pip install --no-cache-dir --break-system-packages \
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages \
       requests==2.32.3 \
       beautifulsoup4==4.12.3 \
       lxml==5.3.0 \
