@@ -103,8 +103,19 @@ COPY --from=tools /opt/bbot /opt/bbot
 COPY --from=tools /root/.ansible/collections /opt/ansible/collections
 COPY --from=tools /root/.bbot/cache /opt/bbot-cache
 COPY wordlists/ /opt/wordlists/
+# The executor uid cannot answer sudo prompts and bbot's dependency cache is
+# pre-seeded in the image, so the bbot wrapper defaults to --no-deps unless the
+# caller passes an explicit dependency flag (prevents interactive sudo hangs on
+# presets whose extra tools are not installed).
 RUN ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
-    && ln -s /opt/bbot/bin/bbot /usr/local/bin/bbot \
+    && printf '%s\n' \
+       '#!/bin/sh' \
+       'case " $* " in' \
+       '  *" --no-deps "*|*" --force-deps "*|*" --retry-deps "*|*" --install-all-deps "*) ;;' \
+       '  *) set -- "$@" --no-deps ;;' \
+       'esac' \
+       'exec /opt/bbot/bin/bbot "$@"' > /usr/local/bin/bbot \
+    && chmod 0755 /usr/local/bin/bbot \
     && chmod -R a+rX /opt/ansible /opt/bbot /opt/bbot-cache /opt/sqlmap
 
 ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
