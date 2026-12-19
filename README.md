@@ -107,9 +107,10 @@ use `ARTEX_PG_*` / `ARTEX_PG_DSN` instead.
   DB cannot be decrypted.
 - Internal DSN: `postgres://artex:artex@127.0.0.1:<port>/artex?sslmode=disable`.
 - Restore before a run (`scan` and `report`):
-  - `--import-db <dump.sql>` — restore a PostgreSQL plain-SQL dump into a fresh
-    embedded database before the runtime starts/migrates it. Needs the `psql`
-    client (`postgresql16` is bundled in the image; on the host install
+  - `--import-db <dump.sql|dump.sql.gz>` — restore a PostgreSQL plain-SQL dump
+    (or gzip-compressed `.sql.gz`, e.g. `db.sql.gz` from `--export-db`) into a
+    fresh embedded database before the runtime starts/migrates it. Needs the
+    `psql` client (`postgresql16` is bundled in the image; on the host install
     postgresql-client).
   - `--import-data-dir <dir>` — restore a previous run's data directory: a full
     data dir (with `embedded-pg/data` plus `tasks/`, `transcripts/`, `traffic/`,
@@ -119,6 +120,27 @@ use `ARTEX_PG_*` / `ARTEX_PG_DSN` instead.
     `<baseDir>/data/embedded-pg/data` first); without it an existing DB is refused.
   - External PostgreSQL mode (`ADW_PG_MODE=external`) rejects these flags — restore
     the dump with `psql` into the external database instead.
+
+**Exporting the database (`--export-db <file>`)**
+
+`scan` (after the task settles, report/subsets/bundle written) and `report`
+(after the report export) can write a self-contained tar.gz archive (mode `0600`)
+with `--export-db <file>`:
+
+```
+<file> (tar.gz, mode 0600)
+├── manifest.json   schema "adw.dbexport/v1": task_id, database, dump {file, format,
+│                   compression, size, sha256, pg_dump_version}, keys [{name,size,sha256}], notes
+├── db.sql.gz       pg_dump --no-owner --no-privileges plain-SQL dump, gzip-compressed
+└── keys/<name>     copies of the key directory files (secret.key, jwt.key, ...)
+```
+
+Restore contract: extract the archive, put `keys/*` into the key directory
+(`/app/keys` or `ARTEX_JWT_KEY_DIR`), then restore the database with
+`adw-cli report --task <id> --import-db db.sql.gz` (or restore the SQL into an
+external PostgreSQL with `psql`). `pg_dump`/`psql` come from `postgresql16` in
+both images. The archive is written atomically (temp file + rename) and contains
+keys + full DB dump, so treat it as sensitive.
 
 Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships it
 at `/app/adw-cli`):

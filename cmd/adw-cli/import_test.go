@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,44 @@ func TestPrepareImportDumpRejectsDirectory(t *testing.T) {
 	err := prepareImport(importOptions{DBFile: t.TempDir()}, nil)
 	if err == nil || !strings.Contains(err.Error(), "--import-data-dir") {
 		t.Fatalf("expected directory hint, got %v", err)
+	}
+}
+
+func TestMaybeGunzipDump(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "dump.sql")
+	writeTestFile(t, plain, "SELECT 1;\n", 0o600)
+	if p, cleanup, err := maybeGunzipDump(plain); err != nil || p != plain || cleanup != nil {
+		t.Fatalf("plain dump: p=%q cleanup=%v err=%v", p, cleanup != nil, err)
+	}
+	gzPath := filepath.Join(dir, "dump.sql.gz")
+	f, err := os.Create(gzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := gzip.NewWriter(f)
+	if _, err := zw.Write([]byte("SELECT 42;\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, cleanup, err := maybeGunzipDump(gzPath)
+	if err != nil {
+		t.Fatalf("gzip dump: %v", err)
+	}
+	if cleanup == nil || p == gzPath {
+		t.Fatalf("expected temp plain file, got p=%q cleanup=%v", p, cleanup != nil)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || string(data) != "SELECT 42;\n" {
+		t.Fatalf("decompressed content = %q err=%v", data, err)
+	}
+	cleanup()
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatalf("cleanup did not remove temp file")
 	}
 }

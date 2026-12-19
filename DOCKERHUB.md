@@ -140,10 +140,16 @@ the bundle includes `traffic.har`.
 - The agent's tools run as unprivileged uid `10001`.
 - Database is embedded (`data/embedded-pg`). Set `ADW_PG_MODE=external` to use
   an external PostgreSQL instead.
-- Import before `scan`/`report`: `--import-db <dump.sql>` (plain-SQL dump restored
-  with the bundled `psql`), `--import-data-dir <dir>` (previous run data dir /
-  `embedded-pg` dir / cluster dir; copies `embedded-pg/data` + tasks/transcripts/
-  traffic), `--import-replace` to overwrite an existing embedded database.
+- Import before `scan`/`report`: `--import-db <dump.sql|dump.sql.gz>` (plain or
+  gzip SQL dump restored with the bundled `psql`), `--import-data-dir <dir>`
+  (previous run data dir / `embedded-pg` dir / cluster dir; copies
+  `embedded-pg/data` + tasks/transcripts/traffic), `--import-replace` to
+  overwrite an existing embedded database.
+- Export with `--export-db <file>` on `scan` (after the task settles) or
+  `report`: writes a tar.gz archive (mode `0600`) with `manifest.json`
+  (`adw.dbexport/v1`), `db.sql.gz` (pg_dump | gzip) and `keys/` (key directory
+  copies). Restore by extracting `keys/` to `/app/keys` and running
+  `adw-cli report --task <id> --import-db db.sql.gz`.
 - Auto-approval enables `target_gate: false` and `turbo: true` on the task; it
   does **not** widen scope — the scope provisioned from `--target` / `--scope` is
   enforced by the sandbox proxy.

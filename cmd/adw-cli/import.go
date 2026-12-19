@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -198,6 +199,15 @@ func restoreImportDB(ctx context.Context, pg *embeddedPG, opts importOptions, pr
 	if err != nil {
 		return fmt.Errorf("resolve dump path: %w", err)
 	}
+	// Accept plain .sql dumps and gzip-compressed .sql.gz (the dump inside
+	// --export-db archives is db.sql.gz). psql reads plain SQL, so a gzip dump
+	// is decompressed to a temp file first.
+	if gzPath, cleanup, gerr := maybeGunzipDump(dumpPath); gerr != nil {
+		return gerr
+	} else if cleanup != nil {
+		defer cleanup()
+		dumpPath = gzPath
+	}
 	cmd := exec.CommandContext(ctx, psql,
 		"--no-psqlrc", "--quiet",
 		"--set", "ON_ERROR_STOP=1",
@@ -289,4 +299,46 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return copyErr
 	}
 	return closeErr
+}
+
+// maybeGunzipDump returns a plain-SQL temp file path when path is gzip-compressed
+// (magic bytes 0x1f 0x8b, e.g. db.sql.gz from --export-db). Otherwise it returns
+// path unchanged and a nil cleanup.
+func maybeGunzipDump(path string) (plainPath string, cleanup func(), err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", nil, fmt.Errorf("open dump %s: %w", path, err)
+	}
+	magic := make([]byte, 2)
+	n, rerr := io.ReadFull(f, magic)
+	_, _ = f.Seek(0, io.SeekStart)
+	if rerr != nil || n < 2 || magic[0] != 0x1f || magic[1] != 0x8b {
+		_ = f.Close()
+		return path, nil, nil
+	}
+	gzr, gerr := gzip.NewReader(f)
+	if gerr != nil {
+		_ = f.Close()
+		return "", nil, fmt.Errorf("open gzip dump %s: %w", path, gerr)
+	}
+	tmp, terr := os.CreateTemp("", "adw-import-*.sql")
+	if terr != nil {
+		_ = gzr.Close()
+		_ = f.Close()
+		return "", nil, fmt.Errorf("create temp dump: %w", terr)
+	}
+	tmpName := tmp.Name()
+	_, copyErr := io.Copy(tmp, gzr)
+	closeTmpErr := tmp.Close()
+	_ = gzr.Close()
+	_ = f.Close()
+	if copyErr != nil || closeTmpErr != nil {
+		_ = os.Remove(tmpName)
+		if copyErr != nil {
+			return "", nil, fmt.Errorf("decompress gzip dump %s: %w", path, copyErr)
+		}
+		return "", nil, fmt.Errorf("close temp dump: %w", closeTmpErr)
+	}
+	_ = os.Chmod(tmpName, 0o600)
+	return tmpName, func() { _ = os.Remove(tmpName) }, nil
 }

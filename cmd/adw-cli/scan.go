@@ -71,6 +71,9 @@ scan flags:
                         traffic), an embedded-pg dir, or its data/ cluster dir
   --import-replace      overwrite an existing embedded database when importing
                         (deletes <baseDir>/data/embedded-pg/data first)
+  --export-db <file>    after the scan settles, write a tar.gz export archive to
+                        <file> containing db.sql.gz (pg_dump | gzip), keys/ and
+                        manifest.json (schema adw.dbexport/v1); mode 0600
   --llm-provider <p>    LLM provider/format: anthropic | openai | openai-responses |
                         ollama | bedrock-gateway
                         (default $ADW_LLM_PROVIDER; omitted = keep the active LLM)
@@ -123,6 +126,8 @@ report flags:
                         database before exporting (same rules as scan)
   --import-data-dir <dir> restore a previous run's data directory before exporting
   --import-replace      overwrite an existing embedded database when importing
+  --export-db <file>    after exporting the report, write a tar.gz DB export
+                        archive (db.sql.gz + keys/ + manifest.json) to <file>
 `
 
 // stringList is a repeatable string flag (--scope a --scope b).
@@ -266,6 +271,7 @@ type scanOptions struct {
 	importDB       string
 	importDataDir  string
 	importReplace  bool
+	exportDB       string
 	llmProvider    string
 	llmModel       string
 	llmBaseURL     string
@@ -311,6 +317,7 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.importDB, "import-db", "", "restore a PostgreSQL plain-SQL dump into the embedded database before the scan")
 	fs.StringVar(&opts.importDataDir, "import-data-dir", "", "restore a previous run's data directory before the scan")
 	fs.BoolVar(&opts.importReplace, "import-replace", false, "overwrite an existing embedded database when importing")
+	fs.StringVar(&opts.exportDB, "export-db", "", "after the scan settles, write a tar.gz DB export archive (db.sql.gz + keys/ + manifest.json)")
 	fs.StringVar(&opts.llmProvider, "llm-provider", os.Getenv("ADW_LLM_PROVIDER"), "LLM provider/format for this scan")
 	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
 	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
@@ -550,6 +557,12 @@ func runScan(args []string) int {
 			}
 		}
 	}
+	if strings.TrimSpace(opts.exportDB) != "" {
+		if err := exportDatabase(ctx, pg, taskID, opts.exportDB, progress); err != nil {
+			fmt.Fprintln(os.Stderr, cliName+": export db failed:", err)
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -662,6 +675,7 @@ func runReport(args []string) int {
 		importDB      string
 		importDataDir string
 		importReplace bool
+		exportDB      string
 	)
 	fs.StringVar(&taskID, "task", "", "task id to export (required)")
 	fs.StringVar(&out, "out", defaultOut, "output path, - for stdout")
@@ -672,6 +686,7 @@ func runReport(args []string) int {
 	fs.StringVar(&importDB, "import-db", "", "restore a PostgreSQL plain-SQL dump into the embedded database before exporting")
 	fs.StringVar(&importDataDir, "import-data-dir", "", "restore a previous run's data directory before exporting")
 	fs.BoolVar(&importReplace, "import-replace", false, "overwrite an existing embedded database when importing")
+	fs.StringVar(&exportDB, "export-db", "", "after exporting the report, write a tar.gz DB export archive (db.sql.gz + keys/ + manifest.json)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, scanUsage)
@@ -745,6 +760,12 @@ func runReport(args []string) int {
 				fmt.Fprintln(os.Stderr, cliName+": write bundle failed:", err)
 				return 1
 			}
+		}
+	}
+	if strings.TrimSpace(exportDB) != "" {
+		if err := exportDatabase(ctx, pg, taskID, exportDB, progress); err != nil {
+			fmt.Fprintln(os.Stderr, cliName+": export db failed:", err)
+			return 1
 		}
 	}
 	return 0
