@@ -1,0 +1,144 @@
+# syntax=docker/dockerfile:1
+#
+# Standalone adw-cli image (Amazon Linux 2023 base): the assessment engine runs in-process with local
+# workers and an embedded PostgreSQL database, so the container needs no
+# external database or artex-runner and ships no web UI. It carries the recon
+# toolbox (curl, wget, nmap, nuclei + templates, httpx, subfinder, katana, ffuf,
+# dalfox, sqlmap, jq, git, dig/nslookup, nc, ping, openssl, python3 with common
+# libraries, wordlists, skills) plus the browser stack (Node, Playwright MCP/CLI,
+# one Chromium + headless shell build) and bbot for JS-rendered / login flows and
+# recursive recon.
+#
+#   docker build -f Dockerfile.adw-cli -t adw-cli:local .
+#   docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
+#     -e ADW_LLM_API_KEY=... adw-cli:local scan --target https://example.com \
+#     --llm-provider openai-responses --llm-model gpt-6-sol \
+#     --out /app/data/report.json
+#
+# For the remaining full-image extras (hydra/john/hashcat, impacket/scapy, ...)
+# build the main Dockerfile and run /app/adw-cli from that image.
+
+ARG ARTEX_IMAGE=ghcr.io/baarai/artex:0.7.1
+ARG BASE_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023
+
+# ------------------------------------------------------------- Go binary ---
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG TARGETOS
+ARG TARGETARCH
+ARG ARTEX_VERSION=dev
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+    go build -trimpath -ldflags "-s -w -X main.version=${ARTEX_VERSION}" \
+    -o /out/adw-cli ./cmd/adw-cli
+
+# ------------------------------- prebuilt recon binaries from the runtime ---
+FROM ${ARTEX_IMAGE} AS tools
+
+# ------------------------- Node + Playwright packages (single version) -------
+FROM ${BASE_IMAGE} AS node
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
+ARG PLAYWRIGHT_CLI_VERSION=0.1.25
+ARG PLAYWRIGHT_VERSION=1.65.1
+RUN dnf install -y --setopt=install_weak_deps=False nodejs22 nodejs22-npm \
+    && npm config set prefix /usr/local \
+    && npm install -g \
+      "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
+      "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" \
+      "playwright@${PLAYWRIGHT_VERSION}" \
+    && dnf clean all && rm -rf /var/cache/dnf
+
+# ---------------------------------------------------------------- runtime ---
+FROM ${BASE_IMAGE}
+ARG ARTEX_VERSION=dev
+ARG TARGETARCH
+
+RUN dnf install -y --allowerasing --setopt=install_weak_deps=False \
+      ca-certificates curl wget jq git unzip xz procps-ng \
+      bind-utils iputils nmap-ncat nmap whois openssh-clients openssl \
+      sudo gcc make openssl-devel p7zip p7zip-plugins \
+      python3.12 python3.12-pip shadow-utils util-linux nodejs22 postgresql16 \
+      nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm libxkbcommon \
+      libXcomposite libXdamage libXfixes libXrandr libXext libX11 libxcb libxshmfence \
+      libXrender libXi libXtst \
+      mesa-libgbm mesa-libGL mesa-libEGL pango cairo alsa-lib \
+      fontconfig freetype dejavu-sans-fonts libatomic \
+    && dnf clean all && rm -rf /var/cache/dnf \
+    && ln -sf /usr/bin/python3.12 /usr/local/bin/python3.12 \
+    && ln -sf python3.12 /usr/local/bin/python3 \
+    && ln -sf python3.12 /usr/local/bin/python
+
+# Node + Playwright packages from the node stage; one Chromium build + headless
+# shell in a world-readable path (the executor uid must be able to launch it).
+# Chromium runtime libraries are installed above via dnf (Playwright's
+# --with-deps only supports Debian/Ubuntu).
+COPY --from=node /usr/local/bin/ /usr/local/bin/
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN playwright install chromium \
+    && chmod -R a+rX /opt/ms-playwright \
+    && ln -sf "$(find /opt/ms-playwright -path '*/chrome-linux*/chrome' -type f | head -1)" /usr/bin/chromium
+
+# Python libraries agent-generated scripts commonly import.
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages \
+      requests==2.32.3 \
+      beautifulsoup4==4.12.3 \
+      lxml==5.3.0 \
+      urllib3==2.2.3 \
+      pyyaml==6.0.2 \
+      jinja2==3.1.4 \
+      colorama==0.4.6 \
+      tqdm==4.67.1 \
+      playwright==1.65.3
+
+# Static Go recon tools, sqlmap, nuclei templates and bundled wordlists.
+COPY --from=tools /usr/local/bin/nuclei /usr/local/bin/httpx /usr/local/bin/subfinder \
+                  /usr/local/bin/katana /usr/local/bin/ffuf /usr/local/bin/dalfox /usr/local/bin/
+COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+COPY --from=tools /opt/bbot /opt/bbot
+COPY --from=tools /root/.ansible/collections /opt/ansible/collections
+COPY --from=tools /root/.bbot/cache /opt/bbot-cache
+COPY wordlists/ /opt/wordlists/
+# The executor uid cannot answer sudo prompts and bbot's dependency cache is
+# pre-seeded in the image, so the bbot wrapper defaults to --no-deps unless the
+# caller passes an explicit dependency flag (prevents interactive sudo hangs on
+# presets whose extra tools are not installed).
+RUN ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
+    && printf '%s\n' \
+       '#!/bin/sh' \
+       'case " $* " in' \
+       '  *" --no-deps "*|*" --force-deps "*|*" --retry-deps "*|*" --install-all-deps "*) ;;' \
+       '  *) set -- "$@" --no-deps ;;' \
+       'esac' \
+       'exec /opt/bbot/bin/bbot "$@"' > /usr/local/bin/bbot \
+    && chmod 0755 /usr/local/bin/bbot \
+    && chmod -R a+rX /opt/ansible /opt/bbot /opt/bbot-cache /opt/sqlmap
+
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true \
+    WORDLISTS_DIR=/opt/wordlists \
+    FFUF_WORDLISTS_DIR=/opt/wordlists \
+    ANSIBLE_COLLECTIONS_PATH=/opt/ansible/collections \
+    NODE_PATH=/usr/local/lib/node_modules
+
+# Executor identity for local workers (same uid/gid as the runtime image).
+RUN groupadd --gid 10001 artex-exec \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app/data/exec-home \
+       --shell /usr/sbin/nologin artex-exec
+
+WORKDIR /app
+COPY --from=build /out/adw-cli /app/adw-cli
+COPY skills/ /app/skills/
+RUN chmod 0711 /app \
+    && chmod 0755 /app/adw-cli \
+    && mkdir -p -m 0700 /app/keys
+
+VOLUME ["/app/data", "/app/keys"]
+LABEL org.opencontainers.image.title="adw-cli" \
+      org.opencontainers.image.version="${ARTEX_VERSION}"
+ENTRYPOINT ["/app/adw-cli"]
+CMD ["help"]

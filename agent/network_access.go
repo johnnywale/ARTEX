@@ -84,7 +84,34 @@ func declareNetworkAccess(ctx context.Context, taskID int64, store networkScopeS
 		return actool.Errorf("NETWORK_INVALID_INPUT: invalid hostname or IP"), nil
 	}
 	if !SandboxRequired() {
-		return actool.Errorf("NETWORK_POLICY_UNAVAILABLE: network_access requires mandatory Docker task egress"), nil
+		// Local workers (sandbox off): there is no Docker task egress proxy to
+		// request access through. Still honor hard-deny addresses and operator
+		// block rules when the task policy is readable, then let the worker
+		// proceed instead of failing the declaration.
+		result := map[string]any{"host": target.Host, "connection_attempted": false}
+		if addr, err := netip.ParseAddr(target.Host); err == nil && sandbox.IsNeverAllowedIP(addr) {
+			result["status"] = "denied"
+			result["next_action"] = "runner hard-deny policy blocks this address even with operator scope approval; do not request approval, retry or bypass the policy"
+			return jsonResult(result)
+		}
+		if info, infoErr := CurrentSandboxRunInfo(ctx); infoErr == nil && taskID > 0 && info.TaskID == strconv.FormatInt(taskID, 10) && info.NetworkAccessRules != nil {
+			if rules, err := info.NetworkAccessRules(ctx); err == nil {
+				var domains, ips []string
+				if _, err := netip.ParseAddr(target.Host); err == nil {
+					ips = []string{target.Host}
+				} else {
+					domains = []string{target.Host}
+				}
+				if _, _, hit := db.MatchAssetInterceptRules(rules, domains, ips, nil); hit {
+					result["status"] = "denied"
+					result["next_action"] = "operator block rule applies; stop accessing this destination. Do not retry or resubmit network_access unless the operator explicitly changes the policy; changing the reason, address, tool, or proxy cannot override this denial. This is not a network fault"
+					return jsonResult(result)
+				}
+			}
+		}
+		result["status"] = "in_scope"
+		result["next_action"] = "sandbox is off (local workers): no Docker egress proxy to request; proceed with task work within the declared task scope"
+		return jsonResult(result)
 	}
 	info, err := CurrentSandboxRunInfo(ctx)
 	if err != nil || taskID <= 0 || info.TaskID != strconv.FormatInt(taskID, 10) {

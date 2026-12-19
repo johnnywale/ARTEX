@@ -36,6 +36,7 @@ Thumbs.db
 # binaries built at the repository root
 /artex
 /artex-exec-wrap
+/adw-cli
 # intermediate artifacts left next to the executable by one-click update (staging file / backup / failed version / upgrade marker)
 /artex.new
 /artex.new.sha256

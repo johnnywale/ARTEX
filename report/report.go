@@ -20,6 +20,7 @@ type Input struct {
 	AssetCounts map[string]int
 	Findings    []*db.Node
 	Coverage    *db.CoverageLedger // nil when the task's coverage feature is off
+	Outcome     *db.TaskOutcome    // optional task outcome (tokens, cost, tool calls)
 
 	// Quality carries the standalone findings-row data (poe level, verification
 	// state, the two attestations, both evidence versions and the reporter-written
@@ -196,7 +197,25 @@ func Markdown(in Input) string {
 		}
 		fmt.Fprintf(&b, "%s %d", t, in.AssetCounts[t])
 	}
-	b.WriteString("\n\n")
+	b.WriteString("\n")
+	// tokens & estimated cost (only when the outcome was supplied)
+	if in.Outcome != nil {
+		tok := in.Outcome.Tokens
+		fresh := tok.InputTokens - tok.CacheReadTokens - tok.CacheWriteTokens
+		if fresh < 0 {
+			fresh = 0
+		}
+		fmt.Fprintf(&b, "- Tokens: input %d (fresh %d, cache read %d, cache write %d), output %d\n",
+			tok.InputTokens, fresh, tok.CacheReadTokens, tok.CacheWriteTokens, tok.OutputTokens)
+		c := in.Outcome.Cost
+		if c.Priced {
+			fmt.Fprintf(&b, "- Estimated cost: %.4f %s (input %.4f, output %.4f, cache read %.4f, cache write %.4f; prices per 1M tokens from the task LLM profile)\n",
+				c.Total, c.Currency, c.InputCost, c.OutputCost, c.CacheReadCost, c.CacheWriteCost)
+		} else {
+			fmt.Fprintf(&b, "- Estimated cost: not priced (no LLM profile prices configured)\n")
+		}
+	}
+	b.WriteString("\n")
 	if len(fs) > 0 {
 		counts.writeSummary(&b)
 	}

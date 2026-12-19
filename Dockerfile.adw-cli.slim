@@ -1,0 +1,95 @@
+# syntax=docker/dockerfile:1
+#
+# Slim standalone adw-cli image on Amazon Linux 2023: the assessment engine runs
+# in-process with local workers and an embedded PostgreSQL database, with the
+# recon toolbox (curl, wget, nmap, nuclei + templates, httpx, subfinder, katana,
+# ffuf, dalfox, sqlmap, jq, git, dig/nslookup, nc, ping, openssl, psql/pg_dump,
+# python3.12 with common libraries, wordlists, skills) but no browser stack
+# (Node/Playwright/Chromium) and no bbot venv.
+#
+#   docker build -f Dockerfile.adw-cli.slim -t adw-cli:slim .
+#   docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys \
+#     -e ADW_LLM_API_KEY=... adw-cli:slim scan --target https://example.com \
+#     --llm-provider openai-responses --llm-model gpt-6-sol \
+#     --out /app/data/report.json
+#
+# For JS-heavy SPAs, login flows and bbot recon use the full image
+# (Dockerfile.adw-cli).
+
+ARG ARTEX_IMAGE=ghcr.io/baarai/artex:0.7.1
+ARG BASE_IMAGE=public.ecr.aws/amazonlinux/amazonlinux:2023
+
+# ------------------------------------------------------------- Go binary ---
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG TARGETOS
+ARG TARGETARCH
+ARG ARTEX_VERSION=dev
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+    go build -trimpath -ldflags "-s -w -X main.version=${ARTEX_VERSION}" \
+    -o /out/adw-cli ./cmd/adw-cli
+
+# ------------------------------- prebuilt recon binaries from the runtime ---
+FROM ${ARTEX_IMAGE} AS tools
+
+# ---------------------------------------------------------------- runtime ---
+FROM ${BASE_IMAGE}
+ARG ARTEX_VERSION=dev
+ARG TARGETARCH
+
+RUN dnf install -y --allowerasing --setopt=install_weak_deps=False \
+      ca-certificates curl wget jq git unzip xz procps-ng \
+      bind-utils iputils nmap-ncat nmap whois openssh-clients openssl \
+      python3.12 python3.12-pip shadow-utils util-linux postgresql16 \
+    && dnf clean all && rm -rf /var/cache/dnf \
+    && ln -sf /usr/bin/python3.12 /usr/local/bin/python3.12 \
+    && ln -sf python3.12 /usr/local/bin/python3 \
+    && ln -sf python3.12 /usr/local/bin/python
+
+# Python libraries agent-generated scripts commonly import.
+RUN python3.12 -m pip install --no-cache-dir --break-system-packages \
+      requests==2.32.3 \
+      beautifulsoup4==4.12.3 \
+      lxml==5.3.0 \
+      urllib3==2.2.3 \
+      pyyaml==6.0.2 \
+      jinja2==3.1.4 \
+      colorama==0.4.6 \
+      tqdm==4.67.1
+
+# Static Go recon tools, sqlmap, nuclei templates and bundled wordlists.
+COPY --from=tools /usr/local/bin/nuclei /usr/local/bin/httpx /usr/local/bin/subfinder \
+                  /usr/local/bin/katana /usr/local/bin/ffuf /usr/local/bin/dalfox /usr/local/bin/
+COPY --from=tools /opt/sqlmap /opt/sqlmap
+COPY --from=tools /opt/nuclei-templates /opt/nuclei-templates
+COPY wordlists/ /opt/wordlists/
+RUN ln -s /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
+    && chmod -R a+rX /opt/nuclei-templates /opt/sqlmap
+
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true \
+    WORDLISTS_DIR=/opt/wordlists \
+    FFUF_WORDLISTS_DIR=/opt/wordlists
+
+# Executor identity for local workers (same uid/gid as the full runtime image).
+RUN groupadd --gid 10001 artex-exec \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app/data/exec-home \
+       --shell /usr/sbin/nologin artex-exec
+
+WORKDIR /app
+COPY --from=build /out/adw-cli /app/adw-cli
+COPY skills/ /app/skills/
+RUN chmod 0711 /app \
+    && chmod 0755 /app/adw-cli \
+    && mkdir -p -m 0700 /app/keys
+
+VOLUME ["/app/data", "/app/keys"]
+LABEL org.opencontainers.image.title="adw-cli" \
+      org.opencontainers.image.description="Slim adw-cli image on Amazon Linux 2023 (no browser stack, no bbot)" \
+      org.opencontainers.image.version="${ARTEX_VERSION}"
+ENTRYPOINT ["/app/adw-cli"]
+CMD ["help"]

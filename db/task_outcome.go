@@ -1,6 +1,9 @@
 package db
 
-import "context"
+import (
+	"context"
+	"math"
+)
 
 // The per-task outcome card is the baseline layer for RSI comparisons. It
 // consolidates what a task produced and what it cost so a later harness or
@@ -37,6 +40,56 @@ type TaskOutcomeTokens struct {
 	CacheWriteTokens int `json:"cache_write_tokens"`
 }
 
+// TaskOutcomePrices are the per-1M-token prices (USD) of the LLM profile used
+// for the task, copied into the outcome so a report explains its own cost math.
+type TaskOutcomePrices struct {
+	InputPerM      float64 `json:"input_per_m"`
+	OutputPerM     float64 `json:"output_per_m"`
+	CacheReadPerM  float64 `json:"cache_read_per_m"`
+	CacheWritePerM float64 `json:"cache_write_per_m"`
+}
+
+// TaskOutcomeCost is the task's estimated LLM spend in USD. Prices are read
+// from the LLM profile price_*_per_m columns (per 1M tokens; interpreted as USD
+// for the task outcome). Fresh input = input - cache read - cache write. When
+// the profile carries no prices the outcome stays unpriced (Priced=false,
+// amounts 0) rather than claiming a zero cost.
+type TaskOutcomeCost struct {
+	Currency         string             `json:"currency"`
+	Priced           bool               `json:"priced"`
+	FreshInputTokens int                `json:"fresh_input_tokens"`
+	InputCost        float64            `json:"input_cost"`
+	OutputCost       float64            `json:"output_cost"`
+	CacheReadCost    float64            `json:"cache_read_cost"`
+	CacheWriteCost   float64            `json:"cache_write_cost"`
+	Total            float64            `json:"total"`
+	Prices           *TaskOutcomePrices `json:"prices,omitempty"`
+	Note             string             `json:"note,omitempty"`
+}
+
+// ComputeTaskOutcomeCost applies profile prices (USD per 1M tokens) to the
+// task's token totals. A profile with all-zero prices yields an unpriced cost.
+func ComputeTaskOutcomeCost(t TaskOutcomeTokens, priceIn, priceOut, priceCR, priceCW float64) TaskOutcomeCost {
+	fresh := t.InputTokens - t.CacheReadTokens - t.CacheWriteTokens
+	if fresh < 0 {
+		fresh = 0
+	}
+	c := TaskOutcomeCost{Currency: "USD", FreshInputTokens: fresh}
+	if priceIn == 0 && priceOut == 0 && priceCR == 0 && priceCW == 0 {
+		c.Note = "no prices configured for the task's LLM profile (price_*_per_m are 0)"
+		return c
+	}
+	round6 := func(v float64) float64 { return math.Round(v*1e6) / 1e6 }
+	c.Priced = true
+	c.Prices = &TaskOutcomePrices{InputPerM: priceIn, OutputPerM: priceOut, CacheReadPerM: priceCR, CacheWritePerM: priceCW}
+	c.InputCost = round6(float64(fresh) / 1e6 * priceIn)
+	c.OutputCost = round6(float64(t.OutputTokens) / 1e6 * priceOut)
+	c.CacheReadCost = round6(float64(t.CacheReadTokens) / 1e6 * priceCR)
+	c.CacheWriteCost = round6(float64(t.CacheWriteTokens) / 1e6 * priceCW)
+	c.Total = round6(c.InputCost + c.OutputCost + c.CacheReadCost + c.CacheWriteCost)
+	return c
+}
+
 // TaskOutcome is one task's production and cost baseline.
 type TaskOutcome struct {
 	TaskID      int64               `json:"task_id"`
@@ -46,6 +99,7 @@ type TaskOutcome struct {
 	Findings    TaskOutcomeFindings `json:"findings"`
 	Retests     TaskOutcomeRetests  `json:"retests"`
 	Tokens      TaskOutcomeTokens   `json:"tokens"`
+	Cost        TaskOutcomeCost     `json:"cost"`
 	ToolCalls   int                 `json:"tool_calls"`
 	SkillMisses int                 `json:"skill_misses"`
 	WallSeconds int64               `json:"wall_seconds"`
@@ -115,5 +169,32 @@ func (d *DB) TaskOutcome(ctx context.Context, taskID int64) (TaskOutcome, error)
 		&o.Tokens.CacheReadTokens, &o.Tokens.CacheWriteTokens,
 		&o.ToolCalls, &o.SkillMisses, &o.WallSeconds,
 	)
-	return o, err
+	if err != nil {
+		return o, err
+	}
+	o.Cost = d.taskOutcomeCost(ctx, taskID, o.Tokens)
+	return o, nil
+}
+
+// taskOutcomeCost resolves the prices of the task's LLM profile (task pin →
+// active profile → default profile → first profile) and applies them to the
+// task's token totals. A lookup failure leaves the cost unpriced with a note
+// instead of failing the whole outcome card.
+func (d *DB) taskOutcomeCost(ctx context.Context, taskID int64, t TaskOutcomeTokens) TaskOutcomeCost {
+	var in, out, cr, cw float64
+	err := d.QueryRowContext(ctx, `
+		SELECT COALESCE(p.price_input_per_m,0), COALESCE(p.price_output_per_m,0),
+		       COALESCE(p.price_cache_read_per_m,0), COALESCE(p.price_cache_write_per_m,0)
+		FROM llm_profiles p
+		WHERE p.id = COALESCE(
+			(SELECT NULLIF(llm_profile_id,0) FROM tasks WHERE id=$1),
+			(SELECT NULLIF(active_llm_profile_id,0) FROM tasks WHERE id=$1),
+			(SELECT id FROM llm_profiles WHERE is_default ORDER BY id LIMIT 1),
+			(SELECT id FROM llm_profiles ORDER BY id LIMIT 1))`, taskID).Scan(&in, &out, &cr, &cw)
+	if err != nil {
+		c := ComputeTaskOutcomeCost(t, 0, 0, 0, 0)
+		c.Note = "cost unavailable: no LLM profile prices could be resolved"
+		return c
+	}
+	return ComputeTaskOutcomeCost(t, in, out, cr, cw)
 }
