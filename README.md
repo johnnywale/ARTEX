@@ -218,10 +218,15 @@ flows. It has no web
 UI and omits hydra/john/hashcat, impacket/scapy, etc.; build the main
 `Dockerfile` and run `/app/adw-cli` from that image for those):
 
+Both images are based on `public.ecr.aws/amazonlinux/amazonlinux:2023`
+(`linux/arm64`): the full image (`Dockerfile.adw-cli`) and the slim image
+(`Dockerfile.adw-cli.slim` — no Node/Playwright/Chromium, no bbot; keeps the
+recon toolbox, `python3.12` + libs, `psql`/`pg_dump` and skills).
+
 Prebuilt images are published on Docker Hub: `yhaccenture/adw-cli:latest`
 (browser stack + bbot, ~1.0 GB compressed) and `yhaccenture/adw-cli:slim`
-(~258 MB, no browser/bbot; `linux/arm64`). See `DOCKERHUB.md` for the full
-usage description.
+(~300 MB compressed, no browser/bbot). See `DOCKERHUB.md` for the full usage
+description.
 
 ```bash
 docker pull yhaccenture/adw-cli:latest

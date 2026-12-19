@@ -10,12 +10,13 @@ runner, or web UI needed.
 
 ## Image tags
 
-All images are built for **`linux/arm64`** (Apple Silicon / arm64 hosts).
+All images are built for **`linux/arm64`** (Apple Silicon / arm64 hosts) on
+**Amazon Linux 2023** (`public.ecr.aws/amazonlinux/amazonlinux:2023`).
 
 | Tag | Size (compressed) | Contents |
 |---|---|---|
 | `latest` | ~1.0 GB | Full standalone image: CLI, local workers, embedded PostgreSQL, skills, wordlists, recon toolbox (`curl`, `wget`, `nmap`, `nuclei` + templates, `httpx`, `subfinder`, `katana`, `ffuf`, `dalfox`, `sqlmap`, `jq`, `git`, `dig`, `nc`, `ping`, `openssl`, `python3` + libs), browser stack (Node 22, Playwright MCP/CLI, Python `playwright`, Chromium + headless shell) and `bbot` with Ansible collections + dependency cache pre-seeded for the executor. |
-| `slim` | ~258 MB | No browser stack, no `bbot`. Recon toolbox + skills + CLI only. Good for HTTP-only, unauthenticated targets. |
+| `slim` | ~300 MB | Amazon Linux 2023 slim image (`Dockerfile.adw-cli.slim`): no browser stack, no `bbot`. Recon toolbox (`curl`, `wget`, `nmap`, `nuclei` + templates, `httpx`, `subfinder`, `katana`, `ffuf`, `dalfox`, `sqlmap`, `jq`, `git`, `dig`, `nc`, `ping`, `openssl`), `python3.12` + libs, `psql`/`pg_dump`, skills, wordlists and CLI. Good for HTTP-only, unauthenticated targets. |
 
 ## Quick start
 
