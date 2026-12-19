@@ -13,7 +13,7 @@ func TestComputeTaskOutcomeCostPriced(t *testing.T) {
 	if !c.Priced {
 		t.Fatalf("expected priced, got %+v", c)
 	}
-	if c.Currency != "EUR" || c.FreshInputTokens != 500_000 {
+	if c.Currency != "USD" || c.FreshInputTokens != 500_000 {
 		t.Fatalf("meta: %+v", c)
 	}
 	want := map[string]float64{

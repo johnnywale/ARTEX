@@ -139,7 +139,7 @@ the built-in proxy and lets agents bind captured exchanges to findings so the
 report carries bound traffic evidence and `traffic.har`; `--traffic-capture=false`
 disables), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
 `--no-bundle`, `--price-input-per-m`, `--price-output-per-m`,
-`--price-cache-read-per-m`, `--price-cache-write-per-m` (EUR per 1M tokens,
+`--price-cache-read-per-m`, `--price-cache-write-per-m` (USD per 1M tokens,
 stored on the active LLM profile for cost estimation), `--wait=false` (create and
 return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
 `--quiet`.
@@ -147,7 +147,7 @@ return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
 The report outcome (`report.json` → `outcome`, bundle `outcome.json`, and the
 Markdown summary) carries token totals (`input_tokens`, `output_tokens`,
 `cache_read_tokens`, `cache_write_tokens`) and an estimated LLM cost
-`outcome.cost`: `currency` (EUR), `priced`, `fresh_input_tokens`, `input_cost`,
+`outcome.cost`: `currency` (USD), `priced`, `fresh_input_tokens`, `input_cost`,
 `output_cost`, `cache_read_cost`, `cache_write_cost`, `total`, and the `prices`
 used (per 1M tokens). Fresh input is `input - cache read - cache write`. When the
 profile has no prices configured the cost is reported as `priced: false` with

@@ -40,7 +40,7 @@ type TaskOutcomeTokens struct {
 	CacheWriteTokens int `json:"cache_write_tokens"`
 }
 
-// TaskOutcomePrices are the per-1M-token prices (EUR) of the LLM profile used
+// TaskOutcomePrices are the per-1M-token prices (USD) of the LLM profile used
 // for the task, copied into the outcome so a report explains its own cost math.
 type TaskOutcomePrices struct {
 	InputPerM      float64 `json:"input_per_m"`
@@ -49,11 +49,11 @@ type TaskOutcomePrices struct {
 	CacheWritePerM float64 `json:"cache_write_per_m"`
 }
 
-// TaskOutcomeCost is the task's estimated LLM spend. Prices live on the LLM
-// profile as EUR per 1M tokens (same convention as the usage dashboard's
-// cost_eur). Fresh input = input - cache read - cache write. When the profile
-// carries no prices the outcome stays unpriced (Priced=false, amounts 0) rather
-// than claiming a zero cost.
+// TaskOutcomeCost is the task's estimated LLM spend in USD. Prices are read
+// from the LLM profile price_*_per_m columns (per 1M tokens; interpreted as USD
+// for the task outcome). Fresh input = input - cache read - cache write. When
+// the profile carries no prices the outcome stays unpriced (Priced=false,
+// amounts 0) rather than claiming a zero cost.
 type TaskOutcomeCost struct {
 	Currency         string             `json:"currency"`
 	Priced           bool               `json:"priced"`
@@ -67,14 +67,14 @@ type TaskOutcomeCost struct {
 	Note             string             `json:"note,omitempty"`
 }
 
-// ComputeTaskOutcomeCost applies profile prices (EUR per 1M tokens) to the
+// ComputeTaskOutcomeCost applies profile prices (USD per 1M tokens) to the
 // task's token totals. A profile with all-zero prices yields an unpriced cost.
 func ComputeTaskOutcomeCost(t TaskOutcomeTokens, priceIn, priceOut, priceCR, priceCW float64) TaskOutcomeCost {
 	fresh := t.InputTokens - t.CacheReadTokens - t.CacheWriteTokens
 	if fresh < 0 {
 		fresh = 0
 	}
-	c := TaskOutcomeCost{Currency: "EUR", FreshInputTokens: fresh}
+	c := TaskOutcomeCost{Currency: "USD", FreshInputTokens: fresh}
 	if priceIn == 0 && priceOut == 0 && priceCR == 0 && priceCW == 0 {
 		c.Note = "no prices configured for the task's LLM profile (price_*_per_m are 0)"
 		return c

@@ -71,10 +71,10 @@ scan flags:
   --llm-base-url <url>  optional LLM endpoint override (default $ADW_LLM_BASE_URL)
   --llm-api-key <key>   optional LLM API key (default $ADW_LLM_API_KEY, then the
                         provider's usual OPENAI_API_KEY / ANTHROPIC_API_KEY)
-  --price-input-per-m <n>       LLM price per 1M fresh input tokens in EUR (0 = unpriced)
-  --price-output-per-m <n>      LLM price per 1M output tokens in EUR
-  --price-cache-read-per-m <n>  LLM price per 1M cache-read tokens in EUR
-  --price-cache-write-per-m <n> LLM price per 1M cache-write tokens in EUR
+  --price-input-per-m <n>       LLM price per 1M fresh input tokens in USD (0 = unpriced)
+  --price-output-per-m <n>      LLM price per 1M output tokens in USD
+  --price-cache-read-per-m <n>  LLM price per 1M cache-read tokens in USD
+  --price-cache-write-per-m <n> LLM price per 1M cache-write tokens in USD
                         (stored on the active profile; outcome.cost and the
                         Markdown summary estimate the task's LLM spend)
   --out <path>          report output path; "-" writes to stdout (default adw-report.json)
@@ -297,10 +297,10 @@ func runScan(args []string) int {
 	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
 	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
 	fs.StringVar(&opts.llmAPIKey, "llm-api-key", os.Getenv("ADW_LLM_API_KEY"), "optional LLM API key")
-	fs.Float64Var(&opts.priceInput, "price-input-per-m", 0, "LLM price per 1M fresh input tokens (EUR)")
-	fs.Float64Var(&opts.priceOutput, "price-output-per-m", 0, "LLM price per 1M output tokens (EUR)")
-	fs.Float64Var(&opts.priceCacheRead, "price-cache-read-per-m", 0, "LLM price per 1M cache-read tokens (EUR)")
-	fs.Float64Var(&opts.priceCacheWr, "price-cache-write-per-m", 0, "LLM price per 1M cache-write tokens (EUR)")
+	fs.Float64Var(&opts.priceInput, "price-input-per-m", 0, "LLM price per 1M fresh input tokens (USD)")
+	fs.Float64Var(&opts.priceOutput, "price-output-per-m", 0, "LLM price per 1M output tokens (USD)")
+	fs.Float64Var(&opts.priceCacheRead, "price-cache-read-per-m", 0, "LLM price per 1M cache-read tokens (USD)")
+	fs.Float64Var(&opts.priceCacheWr, "price-cache-write-per-m", 0, "LLM price per 1M cache-write tokens (USD)")
 	fs.StringVar(&opts.out, "out", defaultOut, "report output path, - for stdout")
 	fs.StringVar(&opts.format, "format", "json", "report format: json or md")
 	fs.StringVar(&opts.subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
@@ -407,7 +407,7 @@ func runScan(args []string) int {
 			fmt.Fprintln(os.Stderr, cliName+": set llm prices failed:", err)
 			return 1
 		}
-		progress("llm prices set (EUR per 1M tokens): input=%g output=%g cache_read=%g cache_write=%g",
+		progress("llm prices set (USD per 1M tokens): input=%g output=%g cache_read=%g cache_write=%g",
 			opts.priceInput, opts.priceOutput, opts.priceCacheRead, opts.priceCacheWr)
 	}
 
