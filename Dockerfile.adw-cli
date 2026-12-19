@@ -60,7 +60,7 @@ RUN dnf install -y --allowerasing --setopt=install_weak_deps=False \
       ca-certificates curl wget jq git unzip xz procps-ng \
       bind-utils iputils nmap-ncat nmap whois openssh-clients openssl \
       sudo gcc make openssl-devel p7zip p7zip-plugins \
-      python3.12 python3.12-pip shadow-utils util-linux nodejs22 \
+      python3.12 python3.12-pip shadow-utils util-linux nodejs22 postgresql16 \
       nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm libxkbcommon \
       libXcomposite libXdamage libXfixes libXrandr libXext libX11 libxcb libxshmfence \
       libXrender libXi libXtst \

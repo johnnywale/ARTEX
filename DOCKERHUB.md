@@ -129,10 +129,20 @@ the bundle includes `traffic.har`.
 
 - `/app/data` — embedded PostgreSQL data, task state, reports, executor home
   (`exec-home/`). Mount a volume to keep tasks across runs.
-- `/app/keys` — JWT/CA key material. Mount a volume to keep keys across runs.
+  - The PostgreSQL cluster lives in **`/app/data/embedded-pg/data`**
+    (`PG_VERSION`, `base/`, `global/`, ...); binaries/cache/runtime are
+    `/app/data/embedded-pg/{bin,cache,run}`. Other run artifacts are
+    `/app/data/{tasks,transcripts,traffic,egress-audit}`.
+- `/app/keys` — JWT/CA key material (`secret.key`/`jwt.key`). Mount a volume to
+  keep keys across runs; a restored DB needs the same keys to decrypt stored
+  secrets.
 - The agent's tools run as unprivileged uid `10001`.
 - Database is embedded (`data/embedded-pg`). Set `ADW_PG_MODE=external` to use
   an external PostgreSQL instead.
+- Import before `scan`/`report`: `--import-db <dump.sql>` (plain-SQL dump restored
+  with the bundled `psql`), `--import-data-dir <dir>` (previous run data dir /
+  `embedded-pg` dir / cluster dir; copies `embedded-pg/data` + tasks/transcripts/
+  traffic), `--import-replace` to overwrite an existing embedded database.
 - Auto-approval enables `target_gate: false` and `turbo: true` on the task; it
   does **not** widen scope — the scope provisioned from `--target` / `--scope` is
   enforced by the sandbox proxy.

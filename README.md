@@ -95,6 +95,31 @@ volume in the image), so no external database is required. The first run downloa
 the PostgreSQL binaries; later runs reuse the cache. Set `ADW_PG_MODE=external` to
 use `ARTEX_PG_*` / `ARTEX_PG_DSN` instead.
 
+**Embedded database location & importing a previous run**
+
+- Cluster files: `<baseDir>/data/embedded-pg/data` — in the image
+  `/app/data/embedded-pg/data`; binaries/cache/runtime live in
+  `<baseDir>/data/embedded-pg/{bin,cache,run}`. `baseDir` is the directory of the
+  `adw-cli` executable (`/app` in the image, the current directory for `go run`).
+- Related artifacts: `/app/data/{tasks,transcripts,traffic,egress-audit}` and the
+  keys in `/app/keys` (`secret.key`/`jwt.key`, or `ARTEX_JWT_KEY_DIR`). Keep the
+  keys with the database, otherwise encrypted LLM keys/credentials in a restored
+  DB cannot be decrypted.
+- Internal DSN: `postgres://artex:artex@127.0.0.1:<port>/artex?sslmode=disable`.
+- Restore before a run (`scan` and `report`):
+  - `--import-db <dump.sql>` — restore a PostgreSQL plain-SQL dump into a fresh
+    embedded database before the runtime starts/migrates it. Needs the `psql`
+    client (`postgresql16` is bundled in the image; on the host install
+    postgresql-client).
+  - `--import-data-dir <dir>` — restore a previous run's data directory: a full
+    data dir (with `embedded-pg/data` plus `tasks/`, `transcripts/`, `traffic/`,
+    `egress-audit/`), an `embedded-pg` dir, or the `data` cluster dir itself.
+    Platform-specific `embedded-pg/{bin,cache,run}` are not copied.
+  - `--import-replace` — overwrite an existing embedded database (deletes
+    `<baseDir>/data/embedded-pg/data` first); without it an existing DB is refused.
+  - External PostgreSQL mode (`ADW_PG_MODE=external`) rejects these flags — restore
+    the dump with `psql` into the external database instead.
+
 Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships it
 at `/app/adw-cli`):
 

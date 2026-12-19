@@ -63,6 +63,14 @@ scan flags:
                         allow agents to bind captured exchanges to findings so
                         reports carry verified evidence and traffic.har (default
                         true; use --traffic-capture=false to disable)
+  --import-db <file>    restore a PostgreSQL plain-SQL dump into the embedded
+                        database before the run (fresh embedded database; needs
+                        the psql client, bundled in the image)
+  --import-data-dir <dir> restore a previous run's data directory before the run:
+                        a run data dir (embedded-pg/data + tasks/transcripts/
+                        traffic), an embedded-pg dir, or its data/ cluster dir
+  --import-replace      overwrite an existing embedded database when importing
+                        (deletes <baseDir>/data/embedded-pg/data first)
   --llm-provider <p>    LLM provider/format: anthropic | openai | openai-responses |
                         ollama | bedrock-gateway
                         (default $ADW_LLM_PROVIDER; omitted = keep the active LLM)
@@ -111,6 +119,10 @@ report flags:
   --bundle-dir <dir>    evidence bundle output directory (default: <out base>.bundle;
                         no bundle when --out - unless --bundle-dir is given)
   --no-bundle           skip writing the evidence bundle
+  --import-db <file>    restore a PostgreSQL plain-SQL dump into the embedded
+                        database before exporting (same rules as scan)
+  --import-data-dir <dir> restore a previous run's data directory before exporting
+  --import-replace      overwrite an existing embedded database when importing
 `
 
 // stringList is a repeatable string flag (--scope a --scope b).
@@ -251,6 +263,9 @@ type scanOptions struct {
 	scopes         stringList
 	credentials    stringList
 	trafficCapture bool
+	importDB       string
+	importDataDir  string
+	importReplace  bool
 	llmProvider    string
 	llmModel       string
 	llmBaseURL     string
@@ -293,6 +308,9 @@ func runScan(args []string) int {
 	fs.Var(&opts.scopes, "scope", "extra scope entry (domain, IP or CIDR); repeatable")
 	fs.Var(&opts.credentials, "credential", "test account domain:username:password[:note]; repeatable")
 	fs.BoolVar(&opts.trafficCapture, "traffic-capture", true, "record HTTP traffic and allow binding it to findings (verified evidence, traffic.har)")
+	fs.StringVar(&opts.importDB, "import-db", "", "restore a PostgreSQL plain-SQL dump into the embedded database before the scan")
+	fs.StringVar(&opts.importDataDir, "import-data-dir", "", "restore a previous run's data directory before the scan")
+	fs.BoolVar(&opts.importReplace, "import-replace", false, "overwrite an existing embedded database when importing")
 	fs.StringVar(&opts.llmProvider, "llm-provider", os.Getenv("ADW_LLM_PROVIDER"), "LLM provider/format for this scan")
 	fs.StringVar(&opts.llmModel, "llm-model", os.Getenv("ADW_LLM_MODEL"), "LLM model id for this scan")
 	fs.StringVar(&opts.llmBaseURL, "llm-base-url", os.Getenv("ADW_LLM_BASE_URL"), "optional LLM endpoint override")
@@ -356,6 +374,11 @@ func runScan(args []string) int {
 	ctx, shutdown := shutdownContext(sigCtx)
 	defer shutdown(agent.AbortShutdown)
 
+	impOpts := importOptions{DBFile: opts.importDB, DataDir: opts.importDataDir, Replace: opts.importReplace}
+	if err := prepareImport(impOpts, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": import failed:", err)
+		return 2
+	}
 	pg, err := startEmbeddedPGForCLI()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, cliName+": embedded postgres failed:", err)
@@ -363,6 +386,10 @@ func runScan(args []string) int {
 	}
 	if pg != nil {
 		defer pg.stop()
+	}
+	if err := restoreImportDB(ctx, pg, impOpts, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": import failed:", err)
+		return 1
 	}
 
 	rt, err := startRuntime(ctx)
@@ -626,12 +653,15 @@ func runReport(args []string) int {
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() {}
 	var (
-		taskID     string
-		out        string
-		format     string
-		subsetsDir string
-		bundleDir  string
-		noBundle   bool
+		taskID        string
+		out           string
+		format        string
+		subsetsDir    string
+		bundleDir     string
+		noBundle      bool
+		importDB      string
+		importDataDir string
+		importReplace bool
 	)
 	fs.StringVar(&taskID, "task", "", "task id to export (required)")
 	fs.StringVar(&out, "out", defaultOut, "output path, - for stdout")
@@ -639,6 +669,9 @@ func runReport(args []string) int {
 	fs.StringVar(&subsetsDir, "subsets-dir", "", "directory for per-host subset reports (default: <out base>.subsets)")
 	fs.StringVar(&bundleDir, "bundle-dir", "", "evidence bundle output directory (default: <out base>.bundle)")
 	fs.BoolVar(&noBundle, "no-bundle", false, "skip writing the evidence bundle")
+	fs.StringVar(&importDB, "import-db", "", "restore a PostgreSQL plain-SQL dump into the embedded database before exporting")
+	fs.StringVar(&importDataDir, "import-data-dir", "", "restore a previous run's data directory before exporting")
+	fs.BoolVar(&importReplace, "import-replace", false, "overwrite an existing embedded database when importing")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, scanUsage)
@@ -648,6 +681,15 @@ func runReport(args []string) int {
 	}
 	if strings.TrimSpace(taskID) == "" {
 		fmt.Fprintln(os.Stderr, cliName+": --task is required")
+		return 2
+	}
+
+	progress := func(format string, a ...any) {
+		fmt.Fprintf(os.Stderr, cliName+": "+format+"\n", a...)
+	}
+	impOpts := importOptions{DBFile: importDB, DataDir: importDataDir, Replace: importReplace}
+	if err := prepareImport(impOpts, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": import failed:", err)
 		return 2
 	}
 
@@ -663,6 +705,10 @@ func runReport(args []string) int {
 	}
 	if pg != nil {
 		defer pg.stop()
+	}
+	if err := restoreImportDB(ctx, pg, impOpts, progress); err != nil {
+		fmt.Fprintln(os.Stderr, cliName+": import failed:", err)
+		return 1
 	}
 
 	rt, err := startRuntime(ctx)
@@ -688,9 +734,6 @@ func runReport(args []string) int {
 	}
 	if out != "-" {
 		fmt.Fprintf(os.Stderr, cliName+": wrote %s\n", out)
-	}
-	progress := func(format string, a ...any) {
-		fmt.Fprintf(os.Stderr, cliName+": "+format+"\n", a...)
 	}
 	if err := writeSubsetReports(ctx, rt.srv, taskID, format, out, subsetsDir, progress); err != nil {
 		fmt.Fprintln(os.Stderr, cliName+": write subset reports failed:", err)
