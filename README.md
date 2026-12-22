@@ -83,6 +83,195 @@ docker compose logs artex | grep "Setup token"
 
 ---
 
+## CLI
+
+`adw-cli` runs the assessment engine from the command line without starting the web
+application. It embeds the server runtime (stores, planner/worker engine) and calls
+the same server code directly. Workers run locally in the `adw-cli` process (no
+`artex-runner`, no Docker worker containers) and PostgreSQL is embedded
+(`github.com/fergusstrange/embedded-postgres`): the database binaries, cache and
+persistent data live under `data/embedded-pg` next to the binary (the `/app/data`
+volume in the image), so no external database is required. The first run downloads
+the PostgreSQL binaries; later runs reuse the cache. Set `ADW_PG_MODE=external` to
+use `ARTEX_PG_*` / `ARTEX_PG_DSN` instead.
+
+**Embedded database location & importing a previous run**
+
+- Cluster files: `<baseDir>/data/embedded-pg/data` — in the image
+  `/app/data/embedded-pg/data`; binaries/cache/runtime live in
+  `<baseDir>/data/embedded-pg/{bin,cache,run}`. `baseDir` is the directory of the
+  `adw-cli` executable (`/app` in the image, the current directory for `go run`).
+- Related artifacts: `/app/data/{tasks,transcripts,traffic,egress-audit}` and the
+  keys in `/app/keys` (`secret.key`/`jwt.key`, or `ARTEX_JWT_KEY_DIR`). Keep the
+  keys with the database, otherwise encrypted LLM keys/credentials in a restored
+  DB cannot be decrypted.
+- Internal DSN: `postgres://artex:artex@127.0.0.1:<port>/artex?sslmode=disable`.
+- Restore before a run (`scan` and `report`):
+  - `--import-db <dump.sql|dump.sql.gz>` — restore a PostgreSQL plain-SQL dump
+    (or gzip-compressed `.sql.gz`, e.g. `db.sql.gz` from `--export-db`) into a
+    fresh embedded database before the runtime starts/migrates it. Needs the
+    `psql` client (`postgresql16` is bundled in the image; on the host install
+    postgresql-client).
+  - `--import-data-dir <dir>` — restore a previous run's data directory: a full
+    data dir (with `embedded-pg/data` plus `tasks/`, `transcripts/`, `traffic/`,
+    `egress-audit/`), an `embedded-pg` dir, or the `data` cluster dir itself.
+    Platform-specific `embedded-pg/{bin,cache,run}` are not copied.
+  - `--import-replace` — overwrite an existing embedded database (deletes
+    `<baseDir>/data/embedded-pg/data` first); without it an existing DB is refused.
+  - External PostgreSQL mode (`ADW_PG_MODE=external`) rejects these flags — restore
+    the dump with `psql` into the external database instead.
+
+**Exporting the database (`--export-db <file>`)**
+
+`scan` (after the task settles, report/subsets/bundle written) and `report`
+(after the report export) can write a self-contained tar.gz archive (mode `0600`)
+with `--export-db <file>`:
+
+```
+<file> (tar.gz, mode 0600)
+├── manifest.json   schema "adw.dbexport/v1": task_id, database, dump {file, format,
+│                   compression, size, sha256, pg_dump_version}, keys [{name,size,sha256}], notes
+├── db.sql.gz       pg_dump --no-owner --no-privileges plain-SQL dump, gzip-compressed
+└── keys/<name>     copies of the key directory files (secret.key, jwt.key, ...)
+```
+
+Restore contract: extract the archive, put `keys/*` into the key directory
+(`/app/keys` or `ARTEX_JWT_KEY_DIR`), then restore the database with
+`adw-cli report --task <id> --import-db db.sql.gz` (or restore the SQL into an
+external PostgreSQL with `psql`). `pg_dump`/`psql` come from `postgresql16` in
+both images. The archive is written atomically (temp file + rename) and contains
+keys + full DB dump, so treat it as sensitive.
+
+Build it locally with `go build -o adw-cli ./cmd/adw-cli` (the image also ships it
+at `/app/adw-cli`):
+
+```bash
+export ADW_LLM_API_KEY='sk-...'      # or --llm-api-key, or OPENAI_API_KEY / ANTHROPIC_API_KEY
+
+adw-cli scan \
+  --target https://app.example.com/ \
+  --llm-provider openai-responses \
+  --llm-model gpt-6-sol \
+  --out report.json
+```
+
+`scan` selects the LLM provider/model, provisions the company scope derived from
+`--target` (the registrable domain, or an IP rule for an IP target; extra entries
+with `--scope`), creates the task with auto-approval enabled, waits for it to
+settle, and writes a JSON report. The task id is printed to stdout; progress goes
+to stderr.
+
+`--llm-provider` and `--llm-model` set the server's active LLM profile before the
+task is created (also read from `ADW_LLM_PROVIDER` / `ADW_LLM_MODEL`). The API key
+comes from `--llm-api-key`, then `ADW_LLM_API_KEY`, then the provider's usual
+`OPENAI_API_KEY` (openai / openai-responses) or `ANTHROPIC_API_KEY` (anthropic);
+an `ollama` profile needs no key. With only `--llm-model` the current provider,
+endpoint and stored key are kept; when the provider changes, pass `--llm-base-url`
+and a key as needed. Leaving the flags unset keeps the current LLM. The key is
+stored encrypted in the database (including the embedded one), so later runs on
+the same provider/model need not repeat it; prefer the environment variable over
+`--llm-api-key` to keep the key out of the process list.
+
+Auto-approval means `target_gate: false` and `turbo: true` on the task: per-host
+target approvals and classic intercept asks are accepted automatically. It does
+**not** widen the egress allowlist — the scope provisioned from `--target` is still
+enforced by the sandbox proxy. Use `--auto-approve=false` to keep the interactive
+gates.
+
+Useful flags: `--goal`, `--description`, `--name`, `--company`, `--scope`
+(repeatable), `--credential domain:username:password[:note]` (repeatable test
+accounts, surfaced to workers as task credentials for authenticated/browser
+login testing), `--traffic-capture` (default true: records HTTP traffic through
+the built-in proxy and lets agents bind captured exchanges to findings so the
+report carries bound traffic evidence and `traffic.har`; `--traffic-capture=false`
+disables), `--format json|md`, `--out -` (stdout), `--bundle-dir <dir>`,
+`--no-bundle`, `--price-input-per-m`, `--price-output-per-m`,
+`--price-cache-read-per-m`, `--price-cache-write-per-m` (USD per 1M tokens,
+stored on the active LLM profile for cost estimation), `--wait=false` (create and
+return the task id), `--task-timeout`, `--poll`, `--stall-after`, `--timeout`,
+`--quiet`.
+
+The report outcome (`report.json` → `outcome`, bundle `outcome.json`, and the
+Markdown summary) carries token totals (`input_tokens`, `output_tokens`,
+`cache_read_tokens`, `cache_write_tokens`) and an estimated LLM cost
+`outcome.cost`: `currency` (USD), `priced`, `fresh_input_tokens`, `input_cost`,
+`output_cost`, `cache_read_cost`, `cache_write_cost`, `total`, and the `prices`
+used (per 1M tokens). Fresh input is `input - cache read - cache write`. When the
+profile has no prices configured the cost is reported as `priced: false` with
+zero amounts and a note (never a fake zero cost). With `--traffic-capture`
+(default true) findings also carry bound traffic exchanges (`traffic_count > 0`),
+the PoC cites the captured traffic ids, and the bundle exports `traffic.har`.
+
+Every `scan` and `report` run also writes an **evidence bundle** by default into
+`<out base>.bundle` next to the report (e.g. `adw-report.json` ->
+`adw-report.bundle/`). Override the location with `--bundle-dir <dir>` or skip
+it with `--no-bundle`; when the report goes to stdout (`--out -`) no bundle is
+written unless `--bundle-dir` is given. The bundle contains: `manifest.json`
+(schema `adw.bundle/v1`, task info, counts, warnings and per-file size/SHA-256),
+`report.json`, `report.md`, `report.subsets/<host>.{json,md}`, `assets.json` +
+`assets.csv`, `findings.json` + `findings.csv`, `facts.json`, `commands.json`
+(full tool-call history with outputs), `activity.json` (activity timeline),
+`transcripts/` (agent/planner/worker JSONL transcripts), `workspace/` (task
+workspace files), `traffic.har` (when HTTP traffic was captured), `audit.json`
+(when audit entries were recorded), `egress.jsonl`, `coverage.json`, and
+`outcome.json`. Missing optional artifacts are skipped and listed under
+`warnings` in the manifest. The bundle is staged in a temporary directory and
+swapped into place (stale files from an earlier run do not survive), and its
+files/directories are owner-only (`0600`/`0700`) because bundles carry
+transcripts, command output and declared test credentials.
+
+In addition to the task-level report, `scan` and `report` write one report per
+discovered host subset (each domain, subdomain or IP in the task's assets) into
+`<out base>.subsets/` next to the report (override with `--subsets-dir`; skipped
+when `--out -`). Each subset report has the same shape plus a `subset` object
+(`host`, `asset_ids`, `asset_count`) and contains only that host's assets and the
+findings/facts that reference it.
+
+A standalone image is provided by `Dockerfile.adw-cli` (~4.2 GB, built on
+`public.ecr.aws/amazonlinux/amazonlinux:2023`; it carries the CLI, local workers, embedded
+PostgreSQL support, skills, wordlists and the recon toolbox — curl, wget, nmap,
+nuclei + templates, httpx, subfinder, katana, ffuf, dalfox, sqlmap, jq, git,
+dig, nc, ping, openssl, python3 with common libraries — plus the browser stack
+(Node, Playwright MCP/CLI, Python playwright, one Chromium + headless shell) and
+bbot with its Ansible collection/dependency cache pre-seeded for the executor.
+Headless runs enable and bind the browser MCP (`playwright-mcp`) to the task
+agents automatically, so agents can drive a real browser for JS-rendered/login
+flows. It has no web
+UI and omits hydra/john/hashcat, impacket/scapy, etc.; build the main
+`Dockerfile` and run `/app/adw-cli` from that image for those):
+
+Both images are based on `public.ecr.aws/amazonlinux/amazonlinux:2023`
+(`linux/arm64`): the full image (`Dockerfile.adw-cli`) and the slim image
+(`Dockerfile.adw-cli.slim` — no Node/Playwright/Chromium, no bbot; keeps the
+recon toolbox, `python3.12` + libs, `psql`/`pg_dump` and skills).
+
+Prebuilt images are published on Docker Hub: `yhaccenture/adw-cli:latest`
+(browser stack + bbot, ~1.0 GB compressed) and `yhaccenture/adw-cli:slim`
+(~300 MB compressed, no browser/bbot). See `DOCKERHUB.md` for the full usage
+description.
+
+```bash
+docker pull yhaccenture/adw-cli:latest
+docker build -f Dockerfile.adw-cli -t adw-cli:local .
+docker run --rm -v adw-data:/app/data -v adw-keys:/app/keys adw-cli:local \
+  scan --target https://example.com --llm-provider openai-responses \
+  --llm-model gpt-6-sol --llm-api-key "$KEY" --out /app/data/report.json
+```
+
+Export an existing task at any time:
+
+```bash
+adw-cli report --task 4 --out report.json          # JSON
+adw-cli report --task 4 --format md --out report.md
+```
+
+The JSON report is also available from a running web server as
+`GET /api/report?task=<id>&format=json` (schema `adw.report/v1`): task metadata,
+summary counts, confirmed findings with proof-strength fields, assets, facts,
+coverage ledger and the task outcome.
+
+---
+
 ## Multi-provider workers
 
 In **System → LLM**, configure the profiles you want to use. In **System → Settings**,

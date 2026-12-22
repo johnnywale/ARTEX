@@ -48,7 +48,10 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     ARTEX_OUTPUT=/out/artex \
     ARTEX_BUILD_VERSION="${ARTEX_VERSION}" \
     ARTEX_REVISION="${ARTEX_REVISION}" \
-    bash ./build.sh --target "${TARGETOS:-linux}/${TARGETARCH:-amd64}"
+    bash ./build.sh --target "${TARGETOS:-linux}/${TARGETARCH:-amd64}" \
+    && CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-amd64}" \
+       go build -trimpath -ldflags "-s -w -X main.version=${ARTEX_VERSION}" \
+       -o /out/adw-cli ./cmd/adw-cli
 
 # ------------------------------------------------------- third-party tools ---
 # Web-recon toolbox (drost-community take 1, #100): pinned release binaries, staged
@@ -324,12 +327,14 @@ RUN groupadd --gid 10001 artex-exec \
        --shell /usr/sbin/nologin artex-exec
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex
+# In-process CLI (same runtime, no web application).
+COPY --from=build /out/adw-cli /app/adw-cli
 # Daemon startup script: relaunches the process after a crash and forwards SIGTERM
 # to artex — docker stop only signals PID 1; without forwarding, artex never receives it,
 # cannot shut down gracefully, and is hard-killed by SIGKILL after 10 seconds.
 COPY start.sh /app/start.sh
 RUN chmod 0711 /app \
-    && chmod +x /app/artex /app/start.sh \
+    && chmod +x /app/artex /app/adw-cli /app/start.sh \
     && mkdir -p -m 0700 /app/keys \
     && chmod 0711 /root
 # No setuid or setgid programs (su, passwd, mount, bbot's chrome_sandbox, ...): an

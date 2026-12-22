@@ -65,6 +65,7 @@ type Server struct {
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
+	headless     bool // in-process CLI runtime: no web-facing background services, no task resume
 
 	execPriv      ExecPrivilege // identity agent processes run under; zero keeps the server's own
 	isolation     IsolationStatus
@@ -363,22 +364,24 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		go s.evidenceStore().RunGC(s.ctx)
-		go s.runTrafficRetention(s.ctx)
-		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
-		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
-		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
-		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
-		go newNotifier(s).Run(s.ctx)
-		// Inbound chat bridges: an operator drives ARTEX from a chat app. Off until a bridge is enabled,
-		// and only allowlisted chats are served; long polling only, so no inbound port is opened.
-		s.chatBridges = newChatBridgeRunner(m.pg)
-		s.chatBridges.handlers = s.chatBridgeHandlers
-		go s.chatBridges.Run(s.ctx)
-		if m.interceptor != nil {
-			go s.runChatBridgeApprovals(s.ctx) // approval requests pushed with Allow/Block buttons
+		s.seedPythonInterpreter() // custom script tool: detect the python interpreter at boot and store it (only when empty)
+		if !s.headless {
+			go s.evidenceStore().RunGC(s.ctx)
+			go s.runTrafficRetention(s.ctx)
+			go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
+			// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
+			// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
+			go newNotifier(s).Run(s.ctx)
+			// Inbound chat bridges: an operator drives ARTEX from a chat app. Off until a bridge is enabled,
+			// and only allowlisted chats are served; long polling only, so no inbound port is opened.
+			s.chatBridges = newChatBridgeRunner(m.pg)
+			s.chatBridges.handlers = s.chatBridgeHandlers
+			go s.chatBridges.Run(s.ctx)
+			if m.interceptor != nil {
+				go s.runChatBridgeApprovals(s.ctx) // approval requests pushed with Allow/Block buttons
+			}
+			logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 		}
-		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
 	if cfg, ok := s.loadLLMConfig(); ok {
@@ -405,10 +408,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if s.scrubSecrets {
 		ScrubSecretEnv()
 	}
+	m.SetTerminalHook(s.releaseFinishedTaskSandbox)
+	if s.headless {
+		// CLI runtime: load persisted tasks read-only (so reports can be
+		// exported) without resuming any of them or starting web background work.
+		m.LoadExisting()
+		s.wireInterceptReviewer()
+		return s
+	}
 	// Fill the tool cache for any enabled MCP that has none yet (notably the
 	// seeded browser MCP on first run). Async so it never blocks startup.
 	go s.discoverEmptyMCPsOnStartup()
-	m.SetTerminalHook(s.releaseFinishedTaskSandbox)
 	s.restoreTaskRuntimes()
 	s.startStaleSandboxReap()
 	go s.reconcileConcurrency()
@@ -582,6 +592,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 	var extraBody string
 	var sessionHeaderKey string
 	var userAgent string
+	var priceIn, priceOut, priceCR, priceCW float64
 	var affinityOptions llmpolicy.Options
 	var retry db.RetryOverride
 	clearCustomHeaders := format != "bedrock-gateway"
@@ -603,6 +614,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 			maxTokens, maxTokensField = p.MaxTokens, p.MaxTokensField
 			sessionHeaderKey = p.SessionHeaderKey
 			userAgent = p.UserAgent
+			priceIn, priceOut, priceCR, priceCW = p.PriceInputPerM, p.PriceOutputPerM, p.PriceCacheReadPerM, p.PriceCacheWritePerM
 			affinityOptions = p.Options
 			retry = p.Retry
 			break
@@ -615,6 +627,7 @@ func (s *Server) prepareLegacyLLMProfile(cfg agent.Config) (*db.LLMProfile, erro
 		Priority: priority, PoolExclude: poolExclude, Streaming: streaming,
 		MaxTokens: maxTokens, MaxTokensField: maxTokensField, KeepRequestTimeout: true, ExtraBody: extraBody, SessionHeaderKey: sessionHeaderKey, UserAgent: userAgent, Options: affinityOptions,
 		Retry: retry, CustomHeaders: cfg.CustomHeaders, ClearCustomHeaders: clearCustomHeaders,
+		PriceInputPerM: priceIn, PriceOutputPerM: priceOut, PriceCacheReadPerM: priceCR, PriceCacheWritePerM: priceCW,
 	}, nil
 }
 
@@ -5548,10 +5561,20 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.EqualFold(r.URL.Query().Get("format"), "json") {
+		s.writeReportJSON(w, r, t, findings, counts, ledger, quality)
+		return
+	}
+	var outcome *db.TaskOutcome
+	if s.m.pg != nil {
+		if o, oerr := s.m.pg.TaskOutcome(r.Context(), taskID); oerr == nil {
+			outcome = &o
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings, Coverage: ledger,
-		Quality: quality,
+		Quality: quality, Outcome: outcome,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

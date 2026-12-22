@@ -146,8 +146,11 @@ func TestNetworkAccessUnavailablePolicyDoesNotRequest(t *testing.T) {
 	}
 	SetSandboxExecutor(nil)
 	res, _ := declareNetworkAccess(t.Context(), 7, store, input)
-	if !res.IsError || len(store.rows) != 0 {
-		t.Fatal("unavailable policy created request", res.Flatten())
+	if res.IsError || len(store.rows) != 0 {
+		t.Fatal("sandbox-off declaration should proceed without recording a request", res.Flatten())
+	}
+	if !strings.Contains(res.Flatten(), `"status":"in_scope"`) {
+		t.Fatalf("sandbox-off declaration = %s, want in_scope", res.Flatten())
 	}
 }
 
